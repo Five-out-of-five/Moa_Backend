@@ -113,7 +113,9 @@ public class BriefingService implements BriefingUseCase {
     }
 
     private BriefingResponse.NewsItem item(BoardEvent e, Map<Long, MemberRef> refs) {
-        MemberRef actor = refs.get(e.getActorAccountId());
+        // 자동 마감(투표 전원 참여·마감 시각, 회차 마감 시각)은 행동한 사람이 없다. 그런 소식만 있으면 refs 가 Map.of() 라
+        // null 키로 찾으면 NullPointerException 이 나므로 먼저 거른다.
+        MemberRef actor = e.getActorAccountId() == null ? null : refs.get(e.getActorAccountId());
         return new BriefingResponse.NewsItem(e.getId(), e.getTargetType(), e.getTargetId(), recorder.titleOf(e), actor == null ? null : actor.displayName(), e.getCreatedAt());
     }
 }
