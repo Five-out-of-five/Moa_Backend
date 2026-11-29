@@ -1,7 +1,9 @@
 package com.fiveoutoffive.moa_backend.ai.domain.repository;
 
 import com.fiveoutoffive.moa_backend.ai.domain.model.AiSummary;
+import java.util.Collection;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -16,4 +18,7 @@ public interface AiSummaryRepository {
     Optional<AiSummary> findByIdForUpdate(Long id);
 
     Page<AiSummary> findByRoomId(Long roomId, Pageable pageable);
+
+    /** 주어진 카드 중 회의 요약을 카드로 저장한 것(요약 카드)의 ID. */
+    Set<Long> findSavedCardIdsIn(Collection<Long> cardIds);
 }
