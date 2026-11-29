@@ -56,4 +56,9 @@ public class CardConflictRepositoryAdapter implements CardConflictRepository {
     public int deleteByCardId(@Param("cardId") Long cardId) {
         return springDataRepository.deleteByCardId(cardId);
     }
+
+    @Override
+    public List<CardConflict> findLinkedByAdoption(Long cardId) {
+        return springDataRepository.findLinkedByAdoption(cardId).stream().map(cardConflictMapper::toDomain).toList();
+    }
 }

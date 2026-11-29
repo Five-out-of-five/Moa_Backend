@@ -24,4 +24,7 @@ public interface CardConflictRepository {
     boolean insertIfAbsent(Long roomId, Long cardAId, Long cardBId, String reason, LocalDateTime detectedAt);
 
     int deleteByCardId(@Param("cardId") Long cardId);
+
+    /** 이 카드가 채택된 절충안인 충돌, 또는 이 카드가 들어 있고 절충안이 채택된 충돌. 절충안 카드와 그 원본 카드를 잇는 데 쓴다. */
+    List<CardConflict> findLinkedByAdoption(Long cardId);
 }

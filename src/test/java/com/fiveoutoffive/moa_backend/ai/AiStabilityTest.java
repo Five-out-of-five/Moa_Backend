@@ -254,6 +254,93 @@ class AiStabilityTest extends Be2ApiTestSupport {
         assertThat(embeddings).isEqualTo(2);
     }
 
+    /** AI 가 "모든 카드가 서로 충돌"이라고 답하게 한다. 저장되는 쌍은 서버가 고른 후보로만 정해진다. */
+    private AtomicInteger everythingConflicts(List<Long> ids) {
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(call -> {
+            calls.incrementAndGet();
+            return Optional.of(new AiConflictPayload(ids.stream().map(id -> new AiConflictPayload.Item(id, "반대 의견")).toList()));
+        }).when(aiServer).post(eq("/v1/conflicts/detect"), any(), eq(AiConflictPayload.class));
+        return calls;
+    }
+
+    private int conflictsWith(Long cardId) {
+        return jdbc.queryForObject("SELECT count(*) FROM card_conflict WHERE card_a_id = ? OR card_b_id = ?", Integer.class, cardId, cardId);
+    }
+
+    private void waitEmbedding(Long cardId) throws InterruptedException {
+        waitUntil(() -> jdbc.queryForObject("SELECT count(*) FROM content_embedding WHERE card_id = ?", Integer.class, cardId) == 1);
+    }
+
+    @Test
+    @DisplayName("충돌 감지: 채택된 절충안 카드는 그 원본 두 카드와 다시 충돌로 잡지 않는다 (회차 마감 재감지 포함)")
+    void compromiseCardIsNotConflictWithItsSources() throws Exception {
+        doReturn(Optional.of(embedding())).when(aiServer).post(eq("/v1/embeddings"), any(), eq(AiEmbeddingPayload.class));
+        doReturn(Optional.of(new AiCompromisePayload("격주 회의", "두 의견 절충"))).when(aiServer).post(eq("/v1/compromises"), any(), eq(AiCompromisePayload.class));
+        List<Long> ids = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicInteger detectCalls = everythingConflicts(ids);
+        post(owner, room + "/dashboard/widgets", """
+                {"widgetType":"MEDIATION","x":0,"y":12,"w":3,"h":3}""").ok();
+        Long sessionId = post(owner, room + "/sessions", "{\"title\":\"회차\"}").ok().id("$.data.sessionId");
+
+        Long a = post(owner, room + "/idea-cards", "{\"cardType\":\"KEEP\",\"title\":\"매주 회의 유지\"}").ok().id("$.data.cardId");
+        ids.add(a);
+        waitEmbedding(a);
+        Long b = post(member, room + "/idea-cards", "{\"cardType\":\"PROBLEM\",\"title\":\"회의 없애기\"}").ok().id("$.data.cardId");
+        ids.add(b);
+        waitUntil(() -> conflictsWith(b) == 1);
+        Long conflictId = jdbc.queryForObject("SELECT id FROM card_conflict WHERE room_id = ?", Long.class, roomId);
+
+        Long draftId = post(member, room + "/conflicts/" + conflictId + "/compromise-drafts").ok().id("$.data.draftId");
+        int callsBeforeAdopt = detectCalls.get();
+        Long compromise = post(member, room + "/conflicts/" + conflictId + "/compromise-drafts/" + draftId + "/adopt",
+                "{\"title\":\"격주 회의\",\"content\":\"두 의견 절충\"}").ok().id("$.data.cardId");
+        ids.add(compromise);
+        waitEmbedding(compromise);
+        Thread.sleep(500);
+        // 후보가 원본 두 카드뿐이라 걸러지면 AI 를 부르지도 않는다.
+        assertThat(detectCalls.get()).isEqualTo(callsBeforeAdopt);
+        assertThat(conflictsWith(compromise)).isZero();
+
+        // 회차를 마감하면 모든 카드를 다시 감지한다. 원본 카드 쪽에서 감지해도 절충안 카드와 묶지 않는다.
+        int callsBeforeClose = detectCalls.get();
+        post(owner, room + "/sessions/" + sessionId + "/close").ok();
+        waitUntil(() -> detectCalls.get() >= callsBeforeClose + 2);
+        Thread.sleep(500);
+        assertThat(conflictsWith(compromise)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM card_conflict WHERE room_id = ?", Integer.class, roomId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("충돌 감지: 회의 요약을 저장한 카드는 감지하지도, 다른 카드의 후보로 쓰지도 않는다")
+    void summaryCardIsNotConflict() throws Exception {
+        doReturn(Optional.of(embedding())).when(aiServer).post(eq("/v1/embeddings"), any(), eq(AiEmbeddingPayload.class));
+        List<Long> ids = new java.util.concurrent.CopyOnWriteArrayList<>();
+        everythingConflicts(ids);
+        post(owner, room + "/dashboard/widgets", """
+                {"widgetType":"MEDIATION","x":0,"y":12,"w":3,"h":3}""").ok();
+        post(owner, room + "/sessions", "{\"title\":\"회차\"}").ok();
+
+        Long a = post(owner, room + "/idea-cards", "{\"cardType\":\"KEEP\",\"title\":\"매주 회의 유지\"}").ok().id("$.data.cardId");
+        ids.add(a);
+        waitEmbedding(a);
+        Long summaryId = jdbc.queryForObject("INSERT INTO ai_summary(room_id, scope_type, content, requested_by_account_id) VALUES (?, 'ALL', '회의를 줄이자는 의견과 유지하자는 의견', ?) RETURNING id",
+                Long.class, roomId, owner.id());
+        Long summaryCard = post(owner, room + "/ai/summaries/" + summaryId + "/save-as-card", "{\"cardType\":\"AGENDA\",\"title\":\"회의 요약\"}").ok().id("$.data.cardId");
+        ids.add(summaryCard);
+        waitEmbedding(summaryCard);
+        Thread.sleep(500);
+        assertThat(conflictsWith(summaryCard)).isZero();
+
+        // 새 카드의 후보에 요약 카드가 있어도 빼고, 일반 카드와의 충돌은 그대로 잡는다.
+        Long b = post(member, room + "/idea-cards", "{\"cardType\":\"PROBLEM\",\"title\":\"회의 없애기\"}").ok().id("$.data.cardId");
+        ids.add(b);
+        waitUntil(() -> conflictsWith(b) == 1);
+        Thread.sleep(300);
+        assertThat(conflictsWith(summaryCard)).isZero();
+        assertThat(conflictsWith(a)).isEqualTo(1);
+    }
+
     // ---------------------------------------------------------------- 중재
 
     @Test

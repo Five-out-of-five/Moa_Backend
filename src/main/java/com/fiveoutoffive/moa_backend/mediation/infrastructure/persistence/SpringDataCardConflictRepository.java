@@ -32,4 +32,7 @@ public interface SpringDataCardConflictRepository extends JpaRepository<CardConf
     @Modifying
     @Query("delete from CardConflictJpaEntity c where c.cardAId = :cardId or c.cardBId = :cardId")
     int deleteByCardId(@Param("cardId") Long cardId);
+
+    @Query("select c from CardConflictJpaEntity c where c.adoptedCardId = :cardId or (c.adoptedCardId is not null and (c.cardAId = :cardId or c.cardBId = :cardId))")
+    List<CardConflictJpaEntity> findLinkedByAdoption(@Param("cardId") Long cardId);
 }

@@ -3,6 +3,7 @@ package com.fiveoutoffive.moa_backend.mediation.application.service;
 import com.fiveoutoffive.moa_backend.ai.application.result.AiEmbeddingPayload;
 import com.fiveoutoffive.moa_backend.ai.application.service.AiGateway;
 import com.fiveoutoffive.moa_backend.ai.domain.model.AiFeature;
+import com.fiveoutoffive.moa_backend.ai.domain.repository.AiSummaryRepository;
 import com.fiveoutoffive.moa_backend.ai.domain.repository.ContentEmbeddingRepository;
 import com.fiveoutoffive.moa_backend.dashboard.domain.model.WidgetType;
 import com.fiveoutoffive.moa_backend.dashboard.domain.repository.RoomWidgetRepository;
@@ -13,10 +14,12 @@ import com.fiveoutoffive.moa_backend.ideacard.domain.event.CardDeletedEvent;
 import com.fiveoutoffive.moa_backend.ideacard.domain.model.IdeaCard;
 import com.fiveoutoffive.moa_backend.ideacard.domain.repository.IdeaCardRepository;
 import com.fiveoutoffive.moa_backend.mediation.application.result.AiConflictPayload;
+import com.fiveoutoffive.moa_backend.mediation.domain.model.CardConflict;
 import com.fiveoutoffive.moa_backend.mediation.domain.repository.CardConflictRepository;
 import com.fiveoutoffive.moa_backend.session.domain.event.SessionClosedEvent;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +51,7 @@ public class ConflictDetectionHandlers {
     private final ContentEmbeddingRepository embeddingRepository;
     private final RoomWidgetRepository widgetRepository;
     private final IdeaCardRepository cardRepository;
+    private final AiSummaryRepository summaryRepository;
     private final AiGateway aiGateway;
     private final RealtimePublisher realtime;
 
@@ -107,7 +111,14 @@ public class ConflictDetectionHandlers {
     }
 
     private void detect(IdeaCard card) {
-        List<IdeaCard> candidates = cardRepository.findByIdIn(embeddingRepository.findNearestCardIds(card.getRoomId(), card.getId(), NEAREST_LIMIT));
+        // 회의 요약 카드는 여러 의견을 모아 적은 카드라 거의 모든 카드와 충돌로 잡힌다. 감지 대상에서 뺀다.
+        if (!summaryRepository.findSavedCardIdsIn(List.of(card.getId())).isEmpty()) {
+            return;
+        }
+        List<IdeaCard> nearest = cardRepository.findByIdIn(embeddingRepository.findNearestCardIds(card.getRoomId(), card.getId(), NEAREST_LIMIT));
+        Set<Long> summaryCards = summaryRepository.findSavedCardIdsIn(nearest.stream().map(IdeaCard::getId).toList());
+        Set<Long> adoptionLinked = adoptionLinked(card.getId());
+        List<IdeaCard> candidates = nearest.stream().filter(c -> !summaryCards.contains(c.getId()) && !adoptionLinked.contains(c.getId())).toList();
         if (candidates.isEmpty()) {
             return;
         }
@@ -124,6 +135,23 @@ public class ConflictDetectionHandlers {
                             .filter(item -> item != null && item.cardId() != null && !item.cardId().equals(card.getId()) && candidateIds.contains(item.cardId()))
                             .forEach(item -> record(card, item));
                 });
+    }
+
+    /**
+     * 채택된 절충안으로 이 카드와 이어진 카드. 절충안 카드면 그 원본 두 카드, 원본 카드면 그 충돌에서 채택된 절충안 카드다.
+     * 두 의견을 합친 카드를 다시 그 원본과의 충돌로 잡으면 중재가 끝나지 않으므로 감지 대상에서 뺀다.
+     */
+    private Set<Long> adoptionLinked(Long cardId) {
+        Set<Long> linked = new HashSet<>();
+        for (CardConflict c : conflictRepository.findLinkedByAdoption(cardId)) {
+            if (cardId.equals(c.getAdoptedCardId())) {
+                linked.add(c.getCardAId());
+                linked.add(c.getCardBId());
+            } else {
+                linked.add(c.getAdoptedCardId());
+            }
+        }
+        return linked;
     }
 
     private void record(IdeaCard card, AiConflictPayload.Item item) {
