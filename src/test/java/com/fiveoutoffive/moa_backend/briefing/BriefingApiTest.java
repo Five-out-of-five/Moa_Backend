@@ -122,6 +122,47 @@ class BriefingApiTest extends Be2ApiTestSupport {
         assertThat(titles).containsExactly("합류 후 카드");
     }
 
+    /** 혼자 있는 방. 합류 1분 안에는 브리핑을 숨기므로 합류 시각을 앞으로 당긴다. 내 이벤트는 빠지므로 자동 마감 소식만 남는다. */
+    private Long soloRoom(Member solo) {
+        Long room = newRoom(solo);
+        jdbc.update("UPDATE room_member SET joined_at = joined_at - interval '5 minutes' WHERE room_id = ?", room);
+        return room;
+    }
+
+    @Test
+    @DisplayName("투표가 전원 참여로 자동 마감돼 행동한 사람이 없는 소식만 있어도 브리핑은 200, actorName 은 null")
+    void autoClosedVoteHasNoActor() throws Exception {
+        Member solo = newMember("혼자");
+        Long room = soloRoom(solo);
+        String votes = "/rooms/" + room + "/votes";
+        String deadline = java.time.OffsetDateTime.now(java.time.ZoneOffset.ofHours(9)).plusHours(3).withNano(0).toString();
+        Response created = post(solo, votes, "{\"title\":\"회의 요일\",\"voteType\":\"SINGLE\",\"options\":[\"화\",\"목\"],"
+                + "\"deadlineAt\":\"" + deadline + "\",\"anonymous\":false}").ok();
+        List<Number> optionIds = created.read("$.data.options[*].optionId");
+        put(solo, votes + "/" + created.id("$.data.voteId") + "/ballots/me", "{\"optionIds\":[" + optionIds.getFirst() + "]}").ok();
+
+        Response res = get(solo, "/rooms/" + room + "/briefing").ok();
+
+        assertThat(res.<List<String>>read("$.data.teamNews[*].eventType")).containsExactly("VOTE_CLOSED");
+        assertThat(res.<List<String>>read("$.data.teamNews[0].items[*].title")).containsExactly("회의 요일");
+        assertThat(res.<List<Object>>read("$.data.teamNews[0].items[*].actorName")).containsExactly((Object) null);
+    }
+
+    @Test
+    @DisplayName("회차가 마감 시각에 자동으로 닫힌 소식만 있어도 브리핑은 200, actorName 은 null")
+    void autoClosedSessionHasNoActor(@Autowired com.fiveoutoffive.moa_backend.session.application.service.SessionScheduler scheduler) throws Exception {
+        Member solo = newMember("혼자");
+        Long room = soloRoom(solo);
+        Long sessionId = post(solo, "/rooms/" + room + "/sessions", "{\"title\":\"자동 마감 회차\"}").ok().id("$.data.sessionId");
+        jdbc.update("UPDATE board_session SET deadline_at = (now() AT TIME ZONE 'UTC') - interval '1 minute' WHERE id = ?", sessionId);
+        scheduler.closeExpired();
+
+        Response res = get(solo, "/rooms/" + room + "/briefing").ok();
+
+        assertThat(res.<List<String>>read("$.data.teamNews[*].eventType")).containsExactly("SESSION_CLOSED");
+        assertThat(res.<List<Object>>read("$.data.teamNews[0].items[*].actorName")).containsExactly((Object) null);
+    }
+
     @Test
     @DisplayName("소식 지우기를 동시에 두 번 눌러도 둘 다 성공")
     void dismissTwiceTogether() throws Exception {
