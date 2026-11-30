@@ -23,8 +23,11 @@ import com.fiveoutoffive.moa_backend.room.domain.repository.RoomRepository;
 import com.fiveoutoffive.moa_backend.room.exception.RoomErrorCode;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -96,6 +99,61 @@ public class DashboardService implements DashboardUseCase {
         }
         widgetRepository.deleteById(widgetId);
         return changed(roomId, accountId);
+    }
+
+    /**
+     * 위젯 추가 창에서 여러 개를 체크·해제한 결과를 한 번에 반영한다. 남는 위젯은 제자리에 두고, 빠진 종류는 지우고,
+     * 새 종류는 요청 순서대로 빈자리에 최소 크기로 놓는다. 전부 되거나 전부 안 되며, 바뀐 게 없으면 버전을 올리지 않는다.
+     */
+    @Override
+    public DashboardResponse replaceWidgets(Long accountId, Long roomId, List<WidgetType> widgetTypes) {
+        lockLayout(roomId, accountId);
+        if (widgetTypes.stream().anyMatch(Objects::isNull) || new HashSet<>(widgetTypes).size() != widgetTypes.size()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_REQUEST);
+        }
+        if (widgetTypes.isEmpty()) {
+            throw new BusinessException(DashboardErrorCode.DASHBOARD_LAST_WIDGET);
+        }
+        List<RoomWidget> current = widgetRepository.findByRoomId(roomId);
+        List<RoomWidget> removed = current.stream().filter(w -> !widgetTypes.contains(w.getWidgetType())).toList();
+        List<WidgetPlacement> kept = new ArrayList<>(current.stream().filter(w -> widgetTypes.contains(w.getWidgetType())).map(this::toPlacement).toList());
+        List<WidgetType> present = kept.stream().map(WidgetPlacement::widgetType).toList();
+        List<WidgetType> added = widgetTypes.stream().filter(t -> !present.contains(t)).toList();
+        if (removed.isEmpty() && added.isEmpty()) {
+            return view(roomId, access.requireRoom(roomId).getLayoutVersion());
+        }
+        List<WidgetPlacement> newOnes = new ArrayList<>();
+        for (WidgetType type : added) {
+            WidgetPlacement placement = openPlacement(kept, type);
+            kept.add(placement);
+            newOnes.add(placement);
+        }
+        validate(kept);
+        removed.forEach(w -> widgetRepository.deleteById(w.getId()));
+        widgetRepository.flush();
+        newOnes.forEach(p -> save(roomId, accountId, p));
+        return changed(roomId, accountId);
+    }
+
+    /** 프론트 위젯 추가(findOpenPlacement)와 같은 방식: 맨 위 행과 기존 위젯이 끝나는 행을 위에서부터, 왼쪽부터 본다. */
+    private WidgetPlacement openPlacement(List<WidgetPlacement> placed, WidgetType type) {
+        int[] min = minSize(type);
+        TreeSet<Integer> rows = new TreeSet<>(List.of(0));
+        placed.forEach(p -> rows.add(p.y() + p.h()));
+        for (int y : rows) {
+            for (int x = 0; x <= GRID_COLUMNS - min[0]; x++) {
+                WidgetPlacement candidate = new WidgetPlacement(null, type, x, y, min[0], min[1]);
+                if (placed.stream().noneMatch(p -> overlaps(p, candidate))) {
+                    return candidate;
+                }
+            }
+        }
+        // 마지막 행(가장 아래 위젯의 끝) 왼쪽은 항상 비어 있어 여기까지 오지 않는다.
+        throw new IllegalStateException("빈자리를 찾지 못했습니다.");
+    }
+
+    private static boolean overlaps(WidgetPlacement a, WidgetPlacement b) {
+        return a.x() < b.x() + b.w() && b.x() < a.x() + a.w() && a.y() < b.y() + b.h() && b.y() < a.y() + a.h();
     }
 
     @Override
@@ -224,7 +282,7 @@ public class DashboardService implements DashboardUseCase {
             }
             for (int j = i + 1; j < placements.size(); j++) {
                 WidgetPlacement b = placements.get(j);
-                if (a.x() < b.x() + b.w() && b.x() < a.x() + a.w() && a.y() < b.y() + b.h() && b.y() < a.y() + a.h()) {
+                if (overlaps(a, b)) {
                     throw new BusinessException(DashboardErrorCode.DASHBOARD_WIDGET_OVERLAP);
                 }
             }
