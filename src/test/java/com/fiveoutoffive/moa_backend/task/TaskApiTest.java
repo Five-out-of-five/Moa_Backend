@@ -74,6 +74,29 @@ class TaskApiTest extends Be2ApiTestSupport {
     }
 
     @Test
+    void 진행_중_스프린트_조회는_지금_속한_업무를_세어_진척도와_같은_숫자를_준다() throws Exception {
+        Member owner = newMember("업무방장");
+        Long roomId = newRoom(owner);
+        String tasks = "/rooms/" + roomId + "/tasks";
+        post(owner, tasks, "{\"title\":\"백로그\",\"assigneeAccountId\":" + owner.id() + "}").ok();
+        Response started = post(owner, "/rooms/" + roomId + "/sprints", "{\"name\":\"1차\",\"startDate\":\"2026-11-01\",\"endDate\":\"2026-12-31\"}").ok();
+        assertThat(started.<Integer>read("$.data.totalTaskCount")).isZero();
+        assertThat(started.<Integer>read("$.data.completionRate")).isZero();
+
+        Long a = post(owner, tasks, "{\"title\":\"A\",\"assigneeAccountId\":" + owner.id() + "}").ok().id("$.data.taskId");
+        post(owner, tasks, "{\"title\":\"B\",\"assigneeAccountId\":" + owner.id() + "}").ok();
+        post(owner, tasks, "{\"title\":\"C\",\"assigneeAccountId\":" + owner.id() + "}").ok();
+        patch(owner, tasks + "/" + a + "/status", move("DONE", 0, get(owner, tasks + "/" + a).ok().id("$.data.version"))).ok();
+
+        Response current = get(owner, "/rooms/" + roomId + "/sprints/current").ok();
+        Response progress = get(owner, tasks + "/progress").ok();
+        assertThat(current.<Integer>read("$.data.totalTaskCount")).isEqualTo(3);
+        assertThat(current.<Integer>read("$.data.doneTaskCount")).isEqualTo(1);
+        assertThat(current.<Integer>read("$.data.completionRate")).isEqualTo(33)
+                .isEqualTo(progress.<Integer>read("$.data.progressRate"));
+    }
+
+    @Test
     void 업무를_삭제하면_첨부도_삭제된다() throws Exception {
         Member owner = newMember("업무방장");
         Long roomId = newRoom(owner);

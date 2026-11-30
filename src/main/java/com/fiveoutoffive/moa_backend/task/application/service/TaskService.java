@@ -437,9 +437,21 @@ public class TaskService implements TaskUseCase {
         return sprint;
     }
 
+    /**
+     * 마감된 스프린트는 마감 때 기록한 업무 수를 그대로 쓴다.
+     * 진행 중 스프린트는 기록값이 없으므로(마감 때만 저장) 지금 속한 업무를 세어 진척도 API 와 같은 숫자를 준다.
+     */
     private SprintResponse toResponse(Sprint s) {
-        Integer rate = s.getTotalTaskCount() == null || s.getTotalTaskCount() == 0 ? null : s.getDoneTaskCount() * 100 / s.getTotalTaskCount();
-        return new SprintResponse(s.getId(), s.getSprintNo(), s.getName(), s.getStartDate(), s.getEndDate(), s.getStatus(), access.memberRef(s.getRoomId(), s.getStartedByAccountId()), s.getClosedAt(), s.getTotalTaskCount(), s.getDoneTaskCount(), rate);
+        Integer total = s.getTotalTaskCount();
+        Integer done = s.getDoneTaskCount();
+        Integer rate = total == null || total == 0 ? null : done * 100 / total;
+        if (s.getStatus() == SprintStatus.IN_PROGRESS) {
+            List<Task> tasks = taskRepository.findBySprintIdAndDeletedAtIsNull(s.getId());
+            total = tasks.size();
+            done = (int) tasks.stream().filter(t -> t.getStatus() == TaskStatus.DONE).count();
+            rate = total == 0 ? 0 : done * 100 / total;
+        }
+        return new SprintResponse(s.getId(), s.getSprintNo(), s.getName(), s.getStartDate(), s.getEndDate(), s.getStatus(), access.memberRef(s.getRoomId(), s.getStartedByAccountId()), s.getClosedAt(), total, done, rate);
     }
 
     private double weight(TaskPriority priority) {
