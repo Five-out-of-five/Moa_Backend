@@ -3,6 +3,7 @@ package com.fiveoutoffive.moa_backend.dashboard.application.usecase;
 import com.fiveoutoffive.moa_backend.dashboard.application.command.WidgetPlacement;
 import com.fiveoutoffive.moa_backend.dashboard.application.result.DashboardResponse;
 import com.fiveoutoffive.moa_backend.dashboard.application.result.LayoutRecommendResponse;
+import com.fiveoutoffive.moa_backend.dashboard.domain.model.WidgetType;
 import com.fiveoutoffive.moa_backend.room.domain.event.RoomCreatedEvent;
 import java.util.List;
 
@@ -13,6 +14,8 @@ public interface DashboardUseCase {
     DashboardResponse addWidget(Long accountId, Long roomId, WidgetPlacement placement);
 
     DashboardResponse removeWidget(Long accountId, Long roomId, Long widgetId);
+
+    DashboardResponse replaceWidgets(Long accountId, Long roomId, List<WidgetType> widgetTypes);
 
     DashboardResponse updateLayout(Long accountId, Long roomId, List<WidgetPlacement> placements);
 

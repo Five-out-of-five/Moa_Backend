@@ -88,6 +88,101 @@ class DashboardApiTest extends Be2ApiTestSupport {
     }
 
     @Test
+    @DisplayName("위젯 여러 개 추가·제거: 남는 위젯은 제자리, 빠진 종류는 제거, 새 종류는 빈자리에 최소 크기로")
+    void replaceWidgets() throws Exception {
+        Member owner = newMember("방장");
+        Long roomId = newRoom(owner);
+        String base = "/rooms/" + roomId + "/dashboard";
+        int v0 = get(owner, base).ok().<Integer>read("$.data.layoutVersion");
+
+        // 기본 구성: MOOD(0,0,3,4) IDEA_BOARD(3,0,6,7) CATCHUP_BRIEFING(9,0,3,7) TASK_BOARD(3,7,6,4)
+        Response res = put(owner, base + "/widgets", """
+                {"widgetTypes":["MOOD","IDEA_BOARD","VOTE","MEDIATION","PROGRESS"]}""").ok();
+
+        List<String> types = res.read("$.data.widgets[*].widgetType");
+        assertThat(types).containsExactlyInAnyOrder("MOOD", "IDEA_BOARD", "VOTE", "MEDIATION", "PROGRESS");
+        assertThat(res.<Integer>read("$.data.layoutVersion")).isEqualTo(v0 + 1);
+        assertThat(placement(res, "MOOD")).containsExactly(0, 0, 3, 4);
+        assertThat(placement(res, "IDEA_BOARD")).containsExactly(3, 0, 6, 7);
+        assertThat(placement(res, "VOTE")).containsExactly(9, 0, 3, 3);
+        assertThat(placement(res, "MEDIATION")).containsExactly(9, 3, 3, 3);
+        assertThat(placement(res, "PROGRESS")).containsExactly(0, 4, 2, 2);
+    }
+
+    @Test
+    @DisplayName("위젯 여러 개 추가·제거: 바뀐 게 없으면 layoutVersion 그대로, 비우면 DASHBOARD_LAST_WIDGET, 중복·누락은 400")
+    void replaceWidgetsErrors() throws Exception {
+        Member owner = newMember("방장");
+        Long roomId = newRoom(owner);
+        String base = "/rooms/" + roomId + "/dashboard";
+        int v0 = get(owner, base).ok().<Integer>read("$.data.layoutVersion");
+
+        Response same = put(owner, base + "/widgets", """
+                {"widgetTypes":["TASK_BOARD","MOOD","CATCHUP_BRIEFING","IDEA_BOARD"]}""").ok();
+        assertThat(same.<Integer>read("$.data.layoutVersion")).isEqualTo(v0);
+
+        put(owner, base + "/widgets", "{\"widgetTypes\":[]}").fails(409, "DASHBOARD_LAST_WIDGET");
+        put(owner, base + "/widgets", "{\"widgetTypes\":[\"MOOD\",\"MOOD\"]}").fails(400, "COMMON_INVALID_INPUT");
+        put(owner, base + "/widgets", "{}").fails(400, "COMMON_INVALID_INPUT");
+
+        List<String> types = get(owner, base).ok().read("$.data.widgets[*].widgetType");
+        assertThat(types).containsExactlyInAnyOrder("MOOD", "IDEA_BOARD", "CATCHUP_BRIEFING", "TASK_BOARD");
+    }
+
+    @Test
+    @DisplayName("위젯 여러 개 추가·제거: 있던 위젯을 전부 빼고 새 위젯만 남겨도 되고, 모르는 종류는 400")
+    void replaceAllWidgets() throws Exception {
+        Member owner = newMember("방장");
+        Long roomId = newRoom(owner);
+        String widgets = "/rooms/" + roomId + "/dashboard/widgets";
+
+        Response res = put(owner, widgets, "{\"widgetTypes\":[\"VOTE\",\"PROGRESS\"]}").ok();
+        assertThat(placement(res, "VOTE")).containsExactly(0, 0, 3, 3);
+        assertThat(placement(res, "PROGRESS")).containsExactly(3, 0, 2, 2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM room_widget WHERE room_id = ?", Integer.class, roomId)).isEqualTo(2);
+
+        put(owner, widgets, "{\"widgetTypes\":[\"VOTE\",\"NOPE\"]}").fails(400, "COMMON_INVALID_INPUT");
+        put(owner, widgets, "{\"widgetTypes\":[\"VOTE\",null]}").fails(400, "COMMON_INVALID_INPUT");
+    }
+
+    @Test
+    @DisplayName("위젯 여러 개 추가·제거: 중재 위젯을 넣고 빼면 중재 API 가 열리고 닫힌다")
+    void replaceWidgetsTogglesMediation() throws Exception {
+        Member owner = newMember("방장");
+        Long roomId = newRoom(owner);
+        String widgets = "/rooms/" + roomId + "/dashboard/widgets";
+        String conflicts = "/rooms/" + roomId + "/conflicts";
+
+        get(owner, conflicts).fails(409, "MEDIATION_WIDGET_REQUIRED");
+        put(owner, widgets, "{\"widgetTypes\":[\"MOOD\",\"IDEA_BOARD\",\"MEDIATION\"]}").ok();
+        get(owner, conflicts).ok();
+        put(owner, widgets, "{\"widgetTypes\":[\"MOOD\",\"IDEA_BOARD\"]}").ok();
+        get(owner, conflicts).fails(409, "MEDIATION_WIDGET_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("위젯 여러 개 추가·제거: 두 사람이 동시에 같은 위젯을 넣어도 하나만 생기고 500 이 없다")
+    void replaceWidgetsTogether() throws Exception {
+        Member owner = newMember("방장");
+        Member member = newMember("멤버");
+        Long roomId = newRoom(owner, member);
+        String widgets = "/rooms/" + roomId + "/dashboard/widgets";
+        String body = "{\"widgetTypes\":[\"MOOD\",\"IDEA_BOARD\",\"CATCHUP_BRIEFING\",\"TASK_BOARD\",\"VOTE\"]}";
+
+        List<Integer> statuses = sendTogether(() -> put(owner, widgets, body), () -> put(member, widgets, body),
+                () -> post(member, widgets, "{\"widgetType\":\"VOTE\",\"x\":0,\"y\":20,\"w\":3,\"h\":3}"));
+
+        assertThat(statuses.subList(0, 2)).containsOnly(200);
+        assertThat(statuses.get(2)).isIn(200, 409);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM room_widget WHERE room_id = ? AND widget_type = 'VOTE'", Integer.class, roomId)).isEqualTo(1);
+    }
+
+    private static List<Integer> placement(Response res, String type) {
+        String path = "$.data.widgets[?(@.widgetType=='" + type + "')].";
+        return List.of("x", "y", "w", "h").stream().map(key -> res.first(path + key).intValue()).toList();
+    }
+
+    @Test
     @DisplayName("없는 위젯을 제거하면 DASHBOARD_WIDGET_NOT_FOUND")
     void removeUnknownWidget() throws Exception {
         Member owner = newMember("방장");

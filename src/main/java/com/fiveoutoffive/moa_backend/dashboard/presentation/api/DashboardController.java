@@ -5,6 +5,7 @@ import com.fiveoutoffive.moa_backend.dashboard.application.result.DashboardRespo
 import com.fiveoutoffive.moa_backend.dashboard.application.usecase.DashboardUseCase;
 import com.fiveoutoffive.moa_backend.dashboard.presentation.api.request.LayoutUpdateRequest;
 import com.fiveoutoffive.moa_backend.dashboard.presentation.api.request.WidgetPlacementRequest;
+import com.fiveoutoffive.moa_backend.dashboard.presentation.api.request.WidgetSetRequest;
 import com.fiveoutoffive.moa_backend.global.annotation.LoginAccount;
 import com.fiveoutoffive.moa_backend.global.common.api.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -39,6 +40,12 @@ public class DashboardController {
     @Operation(summary = "위젯 추가")
     public ApiResponse<DashboardResponse> add(@LoginAccount Long accountId, @PathVariable Long roomId, @Valid @RequestBody WidgetPlacementRequest r) {
         return ApiResponse.success(useCase.addWidget(accountId, roomId, new WidgetPlacement(null, r.widgetType(), r.x(), r.y(), r.w(), r.h())));
+    }
+
+    @PutMapping("/widgets")
+    @Operation(summary = "위젯 여러 개 추가·제거", description = "남길 위젯 종류 전체를 받아 없던 종류는 빈자리에 최소 크기로 추가하고, 빠진 종류는 제거한다. 전부 반영되거나 전부 반영되지 않는다.")
+    public ApiResponse<DashboardResponse> replace(@LoginAccount Long accountId, @PathVariable Long roomId, @Valid @RequestBody WidgetSetRequest r) {
+        return ApiResponse.success(useCase.replaceWidgets(accountId, roomId, r.widgetTypes()));
     }
 
     @DeleteMapping("/widgets/{widgetId}")
