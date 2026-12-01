@@ -15,7 +15,7 @@ public interface DashboardUseCase {
 
     DashboardResponse removeWidget(Long accountId, Long roomId, Long widgetId);
 
-    DashboardResponse replaceWidgets(Long accountId, Long roomId, List<WidgetType> widgetTypes);
+    DashboardResponse changeWidgets(Long accountId, Long roomId, List<WidgetType> add, List<WidgetType> remove);
 
     DashboardResponse updateLayout(Long accountId, Long roomId, List<WidgetPlacement> placements);
 
