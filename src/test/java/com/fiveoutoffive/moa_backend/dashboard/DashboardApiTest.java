@@ -88,16 +88,16 @@ class DashboardApiTest extends Be2ApiTestSupport {
     }
 
     @Test
-    @DisplayName("위젯 여러 개 추가·제거: 남는 위젯은 제자리, 빠진 종류는 제거, 새 종류는 빈자리에 최소 크기로")
-    void replaceWidgets() throws Exception {
+    @DisplayName("위젯 여러 개 추가·제거: 남는 위젯은 제자리, remove 는 제거, add 는 빈자리에 최소 크기로")
+    void changeWidgets() throws Exception {
         Member owner = newMember("방장");
         Long roomId = newRoom(owner);
         String base = "/rooms/" + roomId + "/dashboard";
         int v0 = get(owner, base).ok().<Integer>read("$.data.layoutVersion");
 
         // 기본 구성: MOOD(0,0,3,4) IDEA_BOARD(3,0,6,7) CATCHUP_BRIEFING(9,0,3,7) TASK_BOARD(3,7,6,4)
-        Response res = put(owner, base + "/widgets", """
-                {"widgetTypes":["MOOD","IDEA_BOARD","VOTE","MEDIATION","PROGRESS"]}""").ok();
+        Response res = patch(owner, base + "/widgets", """
+                {"add":["VOTE","MEDIATION","PROGRESS"],"remove":["CATCHUP_BRIEFING","TASK_BOARD"]}""").ok();
 
         List<String> types = res.read("$.data.widgets[*].widgetType");
         assertThat(types).containsExactlyInAnyOrder("MOOD", "IDEA_BOARD", "VOTE", "MEDIATION", "PROGRESS");
@@ -110,71 +110,111 @@ class DashboardApiTest extends Be2ApiTestSupport {
     }
 
     @Test
-    @DisplayName("위젯 여러 개 추가·제거: 바뀐 게 없으면 layoutVersion 그대로, 비우면 DASHBOARD_LAST_WIDGET, 중복·누락은 400")
-    void replaceWidgetsErrors() throws Exception {
+    @DisplayName("위젯 여러 개 추가·제거: A 가 창을 연 뒤 B 가 추가한 위젯은 A 가 저장해도 남는다")
+    void changeWidgetsKeepsOthersChanges() throws Exception {
+        Member a = newMember("A");
+        Member b = newMember("B");
+        Long roomId = newRoom(a, b);
+        String widgets = "/rooms/" + roomId + "/dashboard/widgets";
+
+        // A 가 창을 연 상태(기본 4개)에서 B 가 투표 위젯을 추가한다.
+        patch(b, widgets, "{\"add\":[\"VOTE\"]}").ok();
+        // A 는 예전 화면 기준으로 진척도만 체크하고, 팀 상태 체크를 풀고 저장한다.
+        Response res = patch(a, widgets, "{\"add\":[\"PROGRESS\"],\"remove\":[\"MOOD\"]}").ok();
+
+        List<String> types = res.read("$.data.widgets[*].widgetType");
+        assertThat(types).containsExactlyInAnyOrder("IDEA_BOARD", "CATCHUP_BRIEFING", "TASK_BOARD", "VOTE", "PROGRESS");
+    }
+
+    @Test
+    @DisplayName("위젯 여러 개 추가·제거: 이미 있는 추가·이미 없는 제거는 넘어가고, 바뀐 게 없으면 layoutVersion 그대로")
+    void changeWidgetsIdempotent() throws Exception {
         Member owner = newMember("방장");
         Long roomId = newRoom(owner);
         String base = "/rooms/" + roomId + "/dashboard";
         int v0 = get(owner, base).ok().<Integer>read("$.data.layoutVersion");
 
-        Response same = put(owner, base + "/widgets", """
-                {"widgetTypes":["TASK_BOARD","MOOD","CATCHUP_BRIEFING","IDEA_BOARD"]}""").ok();
+        Response same = patch(owner, base + "/widgets", "{\"add\":[\"MOOD\"],\"remove\":[\"VOTE\"]}").ok();
         assertThat(same.<Integer>read("$.data.layoutVersion")).isEqualTo(v0);
-
-        put(owner, base + "/widgets", "{\"widgetTypes\":[]}").fails(409, "DASHBOARD_LAST_WIDGET");
-        put(owner, base + "/widgets", "{\"widgetTypes\":[\"MOOD\",\"MOOD\"]}").fails(400, "COMMON_INVALID_INPUT");
-        put(owner, base + "/widgets", "{}").fails(400, "COMMON_INVALID_INPUT");
+        Response empty = patch(owner, base + "/widgets", "{}").ok();
+        assertThat(empty.<Integer>read("$.data.layoutVersion")).isEqualTo(v0);
 
         List<String> types = get(owner, base).ok().read("$.data.widgets[*].widgetType");
         assertThat(types).containsExactlyInAnyOrder("MOOD", "IDEA_BOARD", "CATCHUP_BRIEFING", "TASK_BOARD");
     }
 
     @Test
-    @DisplayName("위젯 여러 개 추가·제거: 있던 위젯을 전부 빼고 새 위젯만 남겨도 되고, 모르는 종류는 400")
-    void replaceAllWidgets() throws Exception {
+    @DisplayName("위젯 여러 개 추가·제거: 전부 빼면 DASHBOARD_LAST_WIDGET, 중복·추가와 제거에 함께·모르는 종류·null 은 400")
+    void changeWidgetsErrors() throws Exception {
         Member owner = newMember("방장");
         Long roomId = newRoom(owner);
         String widgets = "/rooms/" + roomId + "/dashboard/widgets";
 
-        Response res = put(owner, widgets, "{\"widgetTypes\":[\"VOTE\",\"PROGRESS\"]}").ok();
+        patch(owner, widgets, """
+                {"remove":["MOOD","IDEA_BOARD","CATCHUP_BRIEFING","TASK_BOARD"]}""").fails(409, "DASHBOARD_LAST_WIDGET");
+        patch(owner, widgets, "{\"add\":[\"VOTE\",\"VOTE\"]}").fails(400, "COMMON_INVALID_INPUT");
+        patch(owner, widgets, "{\"add\":[\"VOTE\"],\"remove\":[\"VOTE\"]}").fails(400, "COMMON_INVALID_INPUT");
+        patch(owner, widgets, "{\"add\":[\"NOPE\"]}").fails(400, "COMMON_INVALID_INPUT");
+        patch(owner, widgets, "{\"remove\":[null]}").fails(400, "COMMON_INVALID_INPUT");
+
+        List<String> types = get(owner, "/rooms/" + roomId + "/dashboard").ok().read("$.data.widgets[*].widgetType");
+        assertThat(types).containsExactlyInAnyOrder("MOOD", "IDEA_BOARD", "CATCHUP_BRIEFING", "TASK_BOARD");
+    }
+
+    @Test
+    @DisplayName("위젯 여러 개 추가·제거: 있던 위젯을 전부 빼고 새 위젯만 남길 수 있다")
+    void changeAllWidgets() throws Exception {
+        Member owner = newMember("방장");
+        Long roomId = newRoom(owner);
+
+        Response res = patch(owner, "/rooms/" + roomId + "/dashboard/widgets", """
+                {"add":["VOTE","PROGRESS"],"remove":["MOOD","IDEA_BOARD","CATCHUP_BRIEFING","TASK_BOARD"]}""").ok();
         assertThat(placement(res, "VOTE")).containsExactly(0, 0, 3, 3);
         assertThat(placement(res, "PROGRESS")).containsExactly(3, 0, 2, 2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM room_widget WHERE room_id = ?", Integer.class, roomId)).isEqualTo(2);
-
-        put(owner, widgets, "{\"widgetTypes\":[\"VOTE\",\"NOPE\"]}").fails(400, "COMMON_INVALID_INPUT");
-        put(owner, widgets, "{\"widgetTypes\":[\"VOTE\",null]}").fails(400, "COMMON_INVALID_INPUT");
     }
 
     @Test
     @DisplayName("위젯 여러 개 추가·제거: 중재 위젯을 넣고 빼면 중재 API 가 열리고 닫힌다")
-    void replaceWidgetsTogglesMediation() throws Exception {
+    void changeWidgetsTogglesMediation() throws Exception {
         Member owner = newMember("방장");
         Long roomId = newRoom(owner);
         String widgets = "/rooms/" + roomId + "/dashboard/widgets";
         String conflicts = "/rooms/" + roomId + "/conflicts";
 
         get(owner, conflicts).fails(409, "MEDIATION_WIDGET_REQUIRED");
-        put(owner, widgets, "{\"widgetTypes\":[\"MOOD\",\"IDEA_BOARD\",\"MEDIATION\"]}").ok();
+        patch(owner, widgets, "{\"add\":[\"MEDIATION\"]}").ok();
         get(owner, conflicts).ok();
-        put(owner, widgets, "{\"widgetTypes\":[\"MOOD\",\"IDEA_BOARD\"]}").ok();
+        patch(owner, widgets, "{\"remove\":[\"MEDIATION\"]}").ok();
         get(owner, conflicts).fails(409, "MEDIATION_WIDGET_REQUIRED");
     }
 
     @Test
     @DisplayName("위젯 여러 개 추가·제거: 두 사람이 동시에 같은 위젯을 넣어도 하나만 생기고 500 이 없다")
-    void replaceWidgetsTogether() throws Exception {
+    void changeWidgetsTogether() throws Exception {
         Member owner = newMember("방장");
         Member member = newMember("멤버");
         Long roomId = newRoom(owner, member);
         String widgets = "/rooms/" + roomId + "/dashboard/widgets";
-        String body = "{\"widgetTypes\":[\"MOOD\",\"IDEA_BOARD\",\"CATCHUP_BRIEFING\",\"TASK_BOARD\",\"VOTE\"]}";
+        String body = "{\"add\":[\"VOTE\"]}";
 
-        List<Integer> statuses = sendTogether(() -> put(owner, widgets, body), () -> put(member, widgets, body),
+        List<Integer> statuses = sendTogether(() -> patch(owner, widgets, body), () -> patch(member, widgets, body),
                 () -> post(member, widgets, "{\"widgetType\":\"VOTE\",\"x\":0,\"y\":20,\"w\":3,\"h\":3}"));
 
         assertThat(statuses.subList(0, 2)).containsOnly(200);
         assertThat(statuses.get(2)).isIn(200, 409);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM room_widget WHERE room_id = ? AND widget_type = 'VOTE'", Integer.class, roomId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("예전 전체 목록 방식(PUT /widgets)은 없어졌다")
+    void putWidgetsRemoved() throws Exception {
+        Member owner = newMember("방장");
+        Long roomId = newRoom(owner);
+
+        Response res = put(owner, "/rooms/" + roomId + "/dashboard/widgets", "{\"widgetTypes\":[\"MOOD\"]}");
+        assertThat(res.status()).isEqualTo(405);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM room_widget WHERE room_id = ?", Integer.class, roomId)).isEqualTo(4);
     }
 
     private static List<Integer> placement(Response res, String type) {

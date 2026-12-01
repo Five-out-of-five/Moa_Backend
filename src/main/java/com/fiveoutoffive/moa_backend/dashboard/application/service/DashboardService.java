@@ -102,23 +102,28 @@ public class DashboardService implements DashboardUseCase {
     }
 
     /**
-     * 위젯 추가 창에서 여러 개를 체크·해제한 결과를 한 번에 반영한다. 남는 위젯은 제자리에 두고, 빠진 종류는 지우고,
-     * 새 종류는 요청 순서대로 빈자리에 최소 크기로 놓는다. 전부 되거나 전부 안 되며, 바뀐 게 없으면 버전을 올리지 않는다.
+     * 위젯 관리 창에서 바꾼 것(추가·제거)만 한 번에 반영한다. 요청에 없는 위젯은 건드리지 않아서, 창을 연 뒤 다른 멤버가
+     * 추가·제거한 위젯이 덮어써지지 않는다. 이미 있는 종류의 추가, 이미 없는 종류의 제거는 넘어간다.
+     * 남는 위젯은 제자리에 두고, 새 종류는 요청 순서대로 빈자리에 최소 크기로 놓는다. 전부 되거나 전부 안 되며,
+     * 실제로 바뀐 게 없으면 버전을 올리지 않는다.
      */
     @Override
-    public DashboardResponse replaceWidgets(Long accountId, Long roomId, List<WidgetType> widgetTypes) {
+    public DashboardResponse changeWidgets(Long accountId, Long roomId, List<WidgetType> add, List<WidgetType> remove) {
         lockLayout(roomId, accountId);
-        if (widgetTypes.stream().anyMatch(Objects::isNull) || new HashSet<>(widgetTypes).size() != widgetTypes.size()) {
+        List<WidgetType> requested = new ArrayList<>(add);
+        requested.addAll(remove);
+        if (requested.stream().anyMatch(Objects::isNull) || new HashSet<>(requested).size() != requested.size()) {
+            // 같은 종류를 두 번 넣거나, 추가와 제거에 함께 넣으면 무엇을 원하는지 알 수 없다.
             throw new BusinessException(GlobalErrorCode.INVALID_REQUEST);
         }
-        if (widgetTypes.isEmpty()) {
+        List<RoomWidget> current = widgetRepository.findByRoomId(roomId);
+        List<RoomWidget> removed = current.stream().filter(w -> remove.contains(w.getWidgetType())).toList();
+        List<WidgetPlacement> kept = new ArrayList<>(current.stream().filter(w -> !remove.contains(w.getWidgetType())).map(this::toPlacement).toList());
+        List<WidgetType> present = kept.stream().map(WidgetPlacement::widgetType).toList();
+        List<WidgetType> added = add.stream().filter(t -> !present.contains(t)).toList();
+        if (kept.isEmpty() && added.isEmpty()) {
             throw new BusinessException(DashboardErrorCode.DASHBOARD_LAST_WIDGET);
         }
-        List<RoomWidget> current = widgetRepository.findByRoomId(roomId);
-        List<RoomWidget> removed = current.stream().filter(w -> !widgetTypes.contains(w.getWidgetType())).toList();
-        List<WidgetPlacement> kept = new ArrayList<>(current.stream().filter(w -> widgetTypes.contains(w.getWidgetType())).map(this::toPlacement).toList());
-        List<WidgetType> present = kept.stream().map(WidgetPlacement::widgetType).toList();
-        List<WidgetType> added = widgetTypes.stream().filter(t -> !present.contains(t)).toList();
         if (removed.isEmpty() && added.isEmpty()) {
             return view(roomId, access.requireRoom(roomId).getLayoutVersion());
         }
