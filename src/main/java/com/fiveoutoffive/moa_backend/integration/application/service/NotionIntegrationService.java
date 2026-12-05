@@ -1,5 +1,6 @@
 package com.fiveoutoffive.moa_backend.integration.application.service;
 
+import com.fiveoutoffive.moa_backend.global.common.api.response.MemberRef;
 import com.fiveoutoffive.moa_backend.global.common.api.response.PageResponse;
 import com.fiveoutoffive.moa_backend.global.exception.BusinessException;
 import com.fiveoutoffive.moa_backend.global.util.KstTime;
@@ -29,10 +30,13 @@ import com.fiveoutoffive.moa_backend.session.domain.model.BoardSession;
 import com.fiveoutoffive.moa_backend.session.domain.model.SessionStatus;
 import com.fiveoutoffive.moa_backend.session.domain.repository.BoardSessionRepository;
 import com.fiveoutoffive.moa_backend.session.exception.SessionErrorCode;
+import com.fiveoutoffive.moa_backend.task.domain.model.Task;
 import com.fiveoutoffive.moa_backend.task.domain.repository.TaskRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -195,17 +199,13 @@ public class NotionIntegrationService implements NotionIntegrationUseCase {
         // 내보내기 연타나 회차 마감 자동 내보내기와 겹쳐도 차례로 처리한다. 늦은 쪽은 아래에서 앞선 기록을 보고 새 페이지 대신 기존 페이지를 갱신한다.
         repository.lockExport(integration.getId());
         String token = cipher.decrypt(integration.getAccessTokenEnc());
-        String content = exportContent(session);
+        List<Map<String, Object>> blocks = exportBlocks(session);
         Optional<NotionExportLog> previous = logRepository.findByIntegrationIdAndSessionId(integration.getId(), session.getId());
         NotionExportLog.NotionExportLogBuilder builder = previous.map(NotionExportLog::toBuilder).orElseGet(() -> NotionExportLog.builder().integrationId(integration.getId()).sessionId(session.getId()));
         try {
-            String pageId;
-            if (previous.filter(p -> p.getNotionPageId() != null).isPresent()) {
-                pageId = previous.get().getNotionPageId();
-                notionClient.updatePage(token, pageId, content);
-            } else {
-                pageId = notionClient.createPage(token, integration.getTargetDatabaseId(), session.getTitle(), content);
-            }
+            String pageId = previous.map(NotionExportLog::getNotionPageId)
+                    .filter(id -> replaced(token, id, session.getTitle(), blocks))
+                    .orElseGet(() -> notionClient.createPage(token, integration.getTargetDatabaseId(), session.getTitle(), blocks));
             return toResponse(logRepository.save(builder.notionPageId(pageId).status(NotionExportStatus.SUCCESS).errorMessage(null).exportedAt(KstTime.nowUtc()).build()));
         } catch (org.springframework.web.client.RestClientResponseException e) {
             // 바로 뒤에 예외를 던져 이 트랜잭션은 롤백되므로, 실패 이력은 따로 저장한다.
@@ -214,6 +214,19 @@ public class NotionIntegrationService implements NotionIntegrationUseCase {
                 throw expired(integration);
             }
             throw new BusinessException(IntegrationErrorCode.INTEGRATION_NOTION_DATABASE_NOT_FOUND);
+        }
+    }
+
+    /** @return 기존 페이지를 갱신했으면 true, 사용자가 노션에서 페이지를 지워 새로 만들어야 하면 false */
+    private boolean replaced(String token, String pageId, String title, List<Map<String, Object>> blocks) {
+        try {
+            notionClient.replacePage(token, pageId, title, blocks);
+            return true;
+        } catch (RestClientResponseException e) {
+            if (NotionClient.isPageGone(e)) {
+                return false;
+            }
+            throw e;
         }
     }
 
@@ -235,12 +248,12 @@ public class NotionIntegrationService implements NotionIntegrationUseCase {
         return new NotionDatabaseResponse(databaseId, databaseId.equals(integration.getTargetDatabaseId()) ? integration.getTargetDatabaseTitle() : null);
     }
 
-    private String exportContent(BoardSession session) {
+    private List<Map<String, Object>> exportBlocks(BoardSession session) {
         List<IdeaCard> cards = cardRepository.findBySessionIdAndDeletedAtIsNullOrderBySortOrderAsc(session.getId());
         Set<Long> cardIds = cards.stream().map(IdeaCard::getId).collect(Collectors.toSet());
-        String cardText = cards.stream().map(c -> "[" + c.getCardType() + "] " + c.getTitle()).collect(Collectors.joining("\n"));
-        String taskText = taskRepository.findBySourceCardIdInAndDeletedAtIsNull(cardIds).stream().map(t -> "- " + t.getTitle() + " (" + t.getStatus() + ")").collect(Collectors.joining("\n"));
-        return "회고 카드\n" + cardText + "\n\n실행 과제\n" + taskText;
+        List<Task> tasks = cardIds.isEmpty() ? List.of() : taskRepository.findBySourceCardIdInAndDeletedAtIsNull(cardIds);
+        Map<Long, MemberRef> assignees = access.memberRefs(session.getRoomId(), tasks.stream().map(Task::getAssigneeAccountId).filter(Objects::nonNull).toList());
+        return NotionPageBuilder.build(session, cards, tasks, assignees);
     }
 
     private BusinessException expired(NotionIntegration integration) {

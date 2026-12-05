@@ -22,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -296,14 +297,61 @@ class IntegrationExternalApiTest extends Be2ApiTestSupport {
     void exportAndUpdate() throws Exception {
         connectNotion("db-1");
         Long sessionId = closedSession();
-        given(notionClient.createPage(eq("secret-token"), eq("db-1"), eq("회고 1회차"), anyString())).willReturn("page-1");
+        given(notionClient.createPage(eq("secret-token"), eq("db-1"), eq("회고 1회차"), anyList())).willReturn("page-1");
 
         post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).ok();
         post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).ok();
 
-        verify(notionClient).updatePage(eq("secret-token"), eq("page-1"), anyString());
+        verify(notionClient, org.mockito.Mockito.times(1)).createPage(anyString(), anyString(), anyString(), anyList());
+        verify(notionClient).replacePage(eq("secret-token"), eq("page-1"), eq("회고 1회차"), anyList());
         List<String> statuses = get(owner, notion + "/exports").ok().read("$.data.content[*].status");
         assertThat(statuses).containsExactly("SUCCESS");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("내보내기 본문은 보고서형 블록이다: 요약 콜아웃, 카드 종류별 제목·글머리표, 실행 과제")
+    void exportReportBlocks() throws Exception {
+        connectNotion("db-1");
+        Long sessionId = closedSession();
+        org.mockito.ArgumentCaptor<List<java.util.Map<String, Object>>> blocks = org.mockito.ArgumentCaptor.forClass(List.class);
+        given(notionClient.createPage(eq("secret-token"), eq("db-1"), eq("회고 1회차"), blocks.capture())).willReturn("page-1");
+
+        post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).ok();
+
+        assertThat(blocks.getValue()).extracting(b -> b.get("type"))
+                .containsExactly("callout", "heading_2", "bulleted_list_item", "heading_2", "paragraph");
+        String json = JsonMapper.builder().build().writeValueAsString(blocks.getValue());
+        assertThat(json).contains("카드 1장", "유지할 점 (1)", "좋았던 점", "실행 과제 (0)");
+    }
+
+    @Test
+    @DisplayName("다시 내보낼 때 노션에서 페이지가 지워졌으면 새 페이지를 만들고 이력의 페이지 ID 를 바꾼다")
+    void exportRecreatesDeletedPage() throws Exception {
+        connectNotion("db-1");
+        Long sessionId = closedSession();
+        given(notionClient.createPage(eq("secret-token"), eq("db-1"), eq("회고 1회차"), anyList())).willReturn("page-1", "page-2");
+        post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).ok();
+        willThrow(new HttpClientErrorException(HttpStatus.NOT_FOUND)).given(notionClient).replacePage(anyString(), eq("page-1"), anyString(), anyList());
+
+        Response res = post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).ok();
+
+        assertThat(res.<String>read("$.data.notionPageId")).isEqualTo("page-2");
+        assertThat(jdbc.queryForObject("SELECT notion_page_id FROM notion_export_log WHERE session_id = ?", String.class, sessionId)).isEqualTo("page-2");
+    }
+
+    @Test
+    @DisplayName("다시 내보낼 때 노션이 401 이면 새 페이지를 만들지 않고 AUTH_EXPIRED")
+    void exportUpdateExpired() throws Exception {
+        connectNotion("db-1");
+        Long sessionId = closedSession();
+        given(notionClient.createPage(eq("secret-token"), eq("db-1"), eq("회고 1회차"), anyList())).willReturn("page-1");
+        post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).ok();
+        willThrow(new HttpClientErrorException(HttpStatus.UNAUTHORIZED)).given(notionClient).replacePage(anyString(), eq("page-1"), anyString(), anyList());
+
+        post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).fails(409, "INTEGRATION_NOTION_AUTH_EXPIRED");
+
+        verify(notionClient, org.mockito.Mockito.times(1)).createPage(anyString(), anyString(), anyString(), anyList());
     }
 
     @Test
@@ -312,12 +360,12 @@ class IntegrationExternalApiTest extends Be2ApiTestSupport {
         connectNotion("db-1");
         Long sessionId = closedSession();
 
-        willThrow(new HttpClientErrorException(HttpStatus.NOT_FOUND)).given(notionClient).createPage(anyString(), anyString(), anyString(), anyString());
+        willThrow(new HttpClientErrorException(HttpStatus.NOT_FOUND)).given(notionClient).createPage(anyString(), anyString(), anyString(), anyList());
         post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).fails(409, "INTEGRATION_NOTION_DATABASE_NOT_FOUND");
         List<String> statuses = get(owner, notion + "/exports").ok().read("$.data.content[*].status");
         assertThat(statuses).containsExactly("FAILED");
 
-        willThrow(new HttpClientErrorException(HttpStatus.UNAUTHORIZED)).given(notionClient).createPage(anyString(), anyString(), anyString(), anyString());
+        willThrow(new HttpClientErrorException(HttpStatus.UNAUTHORIZED)).given(notionClient).createPage(anyString(), anyString(), anyString(), anyList());
         post(owner, notion + "/exports", "{\"sessionId\":%d}".formatted(sessionId)).fails(409, "INTEGRATION_NOTION_AUTH_EXPIRED");
         assertThat(get(owner, notion).ok().<Boolean>read("$.data.tokenExpired")).isTrue();
     }
@@ -382,13 +430,13 @@ class IntegrationExternalApiTest extends Be2ApiTestSupport {
         org.mockito.BDDMockito.willAnswer(call -> {
             Thread.sleep(300);
             return "page-1";
-        }).given(notionClient).createPage(eq("secret-token"), eq("db-1"), eq("회고 1회차"), anyString());
+        }).given(notionClient).createPage(eq("secret-token"), eq("db-1"), eq("회고 1회차"), anyList());
         String body = "{\"sessionId\":%d}".formatted(sessionId);
 
         List<Integer> statuses = sendTogether(() -> post(owner, notion + "/exports", body), () -> post(owner, notion + "/exports", body));
 
         assertThat(statuses).containsExactly(200, 200);
-        verify(notionClient, org.mockito.Mockito.times(1)).createPage(anyString(), anyString(), anyString(), anyString());
+        verify(notionClient, org.mockito.Mockito.times(1)).createPage(anyString(), anyString(), anyString(), anyList());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM notion_export_log WHERE session_id = ?", Integer.class, sessionId)).isEqualTo(1);
     }
 }
