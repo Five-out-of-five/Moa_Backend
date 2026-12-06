@@ -67,6 +67,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -128,7 +129,8 @@ public class TaskService implements TaskUseCase {
         }
         List<Long> fileIds = command.fileIds() == null ? List.of() : command.fileIds();
         fileAttachSupport.requireAttachable(roomId, accountId, fileIds, FileGroup.TASK_ATTACHMENT, 0);
-        Long sprintId = sprintRepository.findFirstByRoomIdAndStatus(roomId, SprintStatus.IN_PROGRESS).map(Sprint::getId).orElse(null);
+        // 스프린트는 업무 묶음이다. 지정한 진행 중 스프린트에 넣고, 지정하지 않으면 백로그로 둔다.
+        Long sprintId = command.sprintId() == null ? null : requireInProgressSprint(roomId, command.sprintId()).getId();
         TaskSourceType sourceType = sourceCard != null ? TaskSourceType.CARD : command.sourceVoteId() != null ? TaskSourceType.VOTE : TaskSourceType.NONE;
         Task task = saveNew(sourceCard != null, Task.builder().roomId(roomId).sprintId(sprintId).title(command.title()).description(command.description()).status(TaskStatus.TODO)
                 .priority(command.priority() != null ? command.priority() : TaskPriority.NORMAL).registrantAccountId(accountId).assigneeAccountId(command.assigneeAccountId()).dueDate(command.dueDate())
@@ -210,10 +212,7 @@ public class TaskService implements TaskUseCase {
         Task task = find(roomId, taskId);
         requireEditor(roomId, task, accountId);
         if (command.sprintId() != null) {
-            Sprint sprint = sprintRepository.findById(command.sprintId()).filter(s -> s.getRoomId().equals(roomId)).orElseThrow(() -> new BusinessException(TaskErrorCode.SPRINT_NOT_FOUND));
-            if (sprint.getStatus() != SprintStatus.IN_PROGRESS) {
-                throw new BusinessException(TaskErrorCode.SPRINT_NOT_IN_PROGRESS);
-            }
+            requireInProgressSprint(roomId, command.sprintId());
         }
         int last = column(roomId, task.getStatus(), command.sprintId()).stream().filter(t -> !t.getId().equals(taskId))
                 .mapToInt(Task::getSortOrder).max().orElse(-1);
@@ -304,10 +303,13 @@ public class TaskService implements TaskUseCase {
 
     @Transactional(readOnly = true)
     @Override
-    public ProgressResponse getProgress(Long accountId, Long roomId) {
+    public ProgressResponse getProgress(Long accountId, Long roomId, Long sprintId) {
         access.requireMember(roomId, accountId);
-        Optional<Sprint> sprint = sprintRepository.findFirstByRoomIdAndStatus(roomId, SprintStatus.IN_PROGRESS);
-        List<Task> tasks = sprint.map(s -> taskRepository.findBySprintIdAndDeletedAtIsNull(s.getId())).orElse(List.of());
+        // sprintId 를 주면 그 스프린트(마감된 것 포함)만, 없으면 진행 중 스프린트 전체를 합산한다.
+        // 합산일 때 sprint 정보는 진행 중 스프린트가 하나뿐일 때만 채운다(여럿이면 어느 하나를 대표로 삼을 수 없다).
+        List<Sprint> sprints = sprintId != null ? List.of(findSprint(roomId, sprintId)) : sprintRepository.findAllByRoomIdAndStatus(roomId, SprintStatus.IN_PROGRESS);
+        Optional<Sprint> sprint = sprints.size() == 1 ? Optional.of(sprints.getFirst()) : Optional.empty();
+        List<Task> tasks = sprints.stream().flatMap(s -> taskRepository.findBySprintIdAndDeletedAtIsNull(s.getId()).stream()).toList();
         Map<TaskStatus, Long> counts = new EnumMap<>(TaskStatus.class);
         for (TaskStatus status : TaskStatus.values()) {
             counts.put(status, tasks.stream().filter(t -> t.getStatus() == status).count());
@@ -348,13 +350,12 @@ public class TaskService implements TaskUseCase {
     @Override
     public SprintResponse startSprint(Long accountId, Long roomId, SprintStartCommand command) {
         access.requireMember(roomId, accountId);
-        if (sprintRepository.findFirstByRoomIdAndStatus(roomId, SprintStatus.IN_PROGRESS).isPresent()) {
-            throw new BusinessException(TaskErrorCode.SPRINT_ALREADY_IN_PROGRESS);
-        }
         if (command.endDate().isBefore(command.startDate())) {
             throw new BusinessException(TaskErrorCode.SPRINT_PERIOD_INVALID);
         }
-        Sprint saved = startNewSprint(Sprint.builder().roomId(roomId).sprintNo(sprintRepository.findMaxSprintNo(roomId) + 1).name(command.name()).startDate(command.startDate()).endDate(command.endDate()).status(SprintStatus.IN_PROGRESS).startedByAccountId(accountId).build());
+        // 진행 중 스프린트를 여러 개 둘 수 있다. 번호만 방 안에서 겹치지 않게 방 단위로 잠그고 매긴다.
+        sprintRepository.lockSprintNumbering(roomId);
+        Sprint saved = sprintRepository.save(Sprint.builder().roomId(roomId).sprintNo(sprintRepository.findMaxSprintNo(roomId) + 1).name(command.name()).startDate(command.startDate()).endDate(command.endDate()).status(SprintStatus.IN_PROGRESS).startedByAccountId(accountId).build());
         SprintResponse response = toResponse(saved);
         realtime.toRoom(roomId, "SPRINT_STARTED", response, accountId);
         return response;
@@ -364,14 +365,23 @@ public class TaskService implements TaskUseCase {
     @Override
     public SprintResponse getCurrentSprint(Long accountId, Long roomId) {
         access.requireMember(roomId, accountId);
-        return sprintRepository.findFirstByRoomIdAndStatus(roomId, SprintStatus.IN_PROGRESS).map(this::toResponse).orElse(null);
+        // 진행 중 스프린트가 여럿일 수 있다. 하위 호환을 위해 가장 최근에 시작한 것을 돌려준다. 목록은 getSprints 를 쓴다.
+        return sprintRepository.findLatestByRoomIdAndStatus(roomId, SprintStatus.IN_PROGRESS).map(this::toResponse).orElse(null);
     }
 
     @Transactional(readOnly = true)
     @Override
-    public PageResponse<SprintResponse> getClosedSprints(Long accountId, Long roomId, Pageable pageable) {
+    public PageResponse<SprintResponse> getSprints(Long accountId, Long roomId, SprintStatus status, Pageable pageable) {
         access.requireMember(roomId, accountId);
-        return Pages.response(sprintRepository.findByRoomIdAndStatus(roomId, SprintStatus.CLOSED, pageable).map(this::toResponse));
+        Page<Sprint> page = status == null ? sprintRepository.findByRoomId(roomId, pageable) : sprintRepository.findByRoomIdAndStatus(roomId, status, pageable);
+        return Pages.response(page.map(this::toResponse));
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public SprintResponse getSprint(Long accountId, Long roomId, Long sprintId) {
+        access.requireMember(roomId, accountId);
+        return toResponse(findSprint(roomId, sprintId));
     }
 
     @Override
@@ -420,19 +430,24 @@ public class TaskService implements TaskUseCase {
         }
     }
 
-    /** 동시에 스프린트를 시작하면 유일 인덱스(uk_sprint_in_progress, uk_sprint_no)에 걸린다. */
-    private Sprint startNewSprint(Sprint sprint) {
-        try {
-            return sprintRepository.save(sprint);
-        } catch (DataIntegrityViolationException e) {
-            throw new BusinessException(TaskErrorCode.SPRINT_ALREADY_IN_PROGRESS);
-        }
+    private Sprint findSprint(Long roomId, Long sprintId) {
+        return sprintRepository.findById(sprintId).filter(s -> s.getRoomId().equals(roomId)).orElseThrow(() -> new BusinessException(TaskErrorCode.SPRINT_NOT_FOUND));
     }
 
+    /** 수정·마감 대상. 이미 마감된 스프린트는 SPRINT_ALREADY_CLOSED. */
     private Sprint openSprint(Long roomId, Long sprintId) {
-        Sprint sprint = sprintRepository.findById(sprintId).filter(s -> s.getRoomId().equals(roomId)).orElseThrow(() -> new BusinessException(TaskErrorCode.SPRINT_NOT_FOUND));
+        Sprint sprint = findSprint(roomId, sprintId);
         if (sprint.getStatus() == SprintStatus.CLOSED) {
             throw new BusinessException(TaskErrorCode.SPRINT_ALREADY_CLOSED);
+        }
+        return sprint;
+    }
+
+    /** 업무를 넣을 대상. 진행 중 스프린트에만 넣을 수 있다(SPRINT_NOT_IN_PROGRESS). */
+    private Sprint requireInProgressSprint(Long roomId, Long sprintId) {
+        Sprint sprint = findSprint(roomId, sprintId);
+        if (sprint.getStatus() != SprintStatus.IN_PROGRESS) {
+            throw new BusinessException(TaskErrorCode.SPRINT_NOT_IN_PROGRESS);
         }
         return sprint;
     }

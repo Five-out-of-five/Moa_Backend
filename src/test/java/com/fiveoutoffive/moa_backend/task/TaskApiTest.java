@@ -60,11 +60,11 @@ class TaskApiTest extends Be2ApiTestSupport {
         Member owner = newMember("업무방장");
         Long roomId = newRoom(owner);
         String tasks = "/rooms/" + roomId + "/tasks";
-        // 스프린트가 없을 때 만든 업무는 백로그다.
+        // 스프린트를 지정하지 않고 만든 업무는 백로그다.
         Long backlog = post(owner, tasks, "{\"title\":\"백로그\",\"assigneeAccountId\":" + owner.id() + "}").ok().id("$.data.taskId");
-        post(owner, "/rooms/" + roomId + "/sprints", "{\"name\":\"1차\",\"startDate\":\"2026-11-01\",\"endDate\":\"2026-12-31\"}").ok();
-        Long a = post(owner, tasks, "{\"title\":\"A\",\"assigneeAccountId\":" + owner.id() + "}").ok().id("$.data.taskId");
-        Long b = post(owner, tasks, "{\"title\":\"B\",\"assigneeAccountId\":" + owner.id() + "}").ok().id("$.data.taskId");
+        Long sprintId = post(owner, "/rooms/" + roomId + "/sprints", "{\"name\":\"1차\",\"startDate\":\"2026-11-01\",\"endDate\":\"2026-12-31\"}").ok().id("$.data.sprintId");
+        Long a = post(owner, tasks, "{\"title\":\"A\",\"assigneeAccountId\":" + owner.id() + ",\"sprintId\":" + sprintId + "}").ok().id("$.data.taskId");
+        Long b = post(owner, tasks, "{\"title\":\"B\",\"assigneeAccountId\":" + owner.id() + ",\"sprintId\":" + sprintId + "}").ok().id("$.data.taskId");
 
         Response moved = patch(owner, tasks + "/" + b + "/status", move("TODO", 0, get(owner, tasks + "/" + b).ok().id("$.data.version"))).ok();
 
@@ -82,10 +82,11 @@ class TaskApiTest extends Be2ApiTestSupport {
         Response started = post(owner, "/rooms/" + roomId + "/sprints", "{\"name\":\"1차\",\"startDate\":\"2026-11-01\",\"endDate\":\"2026-12-31\"}").ok();
         assertThat(started.<Integer>read("$.data.totalTaskCount")).isZero();
         assertThat(started.<Integer>read("$.data.completionRate")).isZero();
+        String inSprint = ",\"sprintId\":" + started.id("$.data.sprintId") + "}";
 
-        Long a = post(owner, tasks, "{\"title\":\"A\",\"assigneeAccountId\":" + owner.id() + "}").ok().id("$.data.taskId");
-        post(owner, tasks, "{\"title\":\"B\",\"assigneeAccountId\":" + owner.id() + "}").ok();
-        post(owner, tasks, "{\"title\":\"C\",\"assigneeAccountId\":" + owner.id() + "}").ok();
+        Long a = post(owner, tasks, "{\"title\":\"A\",\"assigneeAccountId\":" + owner.id() + inSprint).ok().id("$.data.taskId");
+        post(owner, tasks, "{\"title\":\"B\",\"assigneeAccountId\":" + owner.id() + inSprint).ok();
+        post(owner, tasks, "{\"title\":\"C\",\"assigneeAccountId\":" + owner.id() + inSprint).ok();
         patch(owner, tasks + "/" + a + "/status", move("DONE", 0, get(owner, tasks + "/" + a).ok().id("$.data.version"))).ok();
 
         Response current = get(owner, "/rooms/" + roomId + "/sprints/current").ok();

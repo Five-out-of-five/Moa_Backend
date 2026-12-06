@@ -12,6 +12,7 @@ public record TaskCreateCommand(
         TaskPriority priority,
         Long sourceCardId,
         Long sourceVoteId,
-        List<Long> fileIds
+        List<Long> fileIds,
+        Long sprintId
 ) {
 }

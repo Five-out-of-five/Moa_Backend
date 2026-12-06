@@ -16,11 +16,20 @@ public interface SprintRepository {
 
     Optional<Sprint> findById(Long id);
 
-    Optional<Sprint> findFirstByRoomIdAndStatus(Long roomId, SprintStatus status);
+    /** 가장 최근에 시작한(번호가 가장 큰) 해당 상태의 스프린트. */
+    Optional<Sprint> findLatestByRoomIdAndStatus(Long roomId, SprintStatus status);
+
+    /** 해당 상태의 스프린트 전체, 번호 오름차순. */
+    List<Sprint> findAllByRoomIdAndStatus(Long roomId, SprintStatus status);
 
     Page<Sprint> findByRoomIdAndStatus(Long roomId, SprintStatus status, Pageable pageable);
+
+    Page<Sprint> findByRoomId(Long roomId, Pageable pageable);
 
     List<Sprint> findByStatusAndEndDateBefore(SprintStatus status, LocalDate date);
 
     int findMaxSprintNo(@Param("roomId") Long roomId);
+
+    /** 방의 스프린트 번호를 매기는 동안 같은 방의 다른 시작 요청을 트랜잭션이 끝날 때까지 기다리게 한다. */
+    void lockSprintNumbering(Long roomId);
 }
