@@ -68,6 +68,9 @@ jobs:
             git pull --ff-only origin develop
             BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose -f docker-compose.prod.yml up -d --build --no-deps app
             docker image prune -f
+            # 백엔드·프론트·AI 가 모두 이 서버에서 빌드해 빌드 캐시가 계속 쌓인다(디스크 30GB).
+            # 하루 넘게 안 쓴 캐시는 지운다. 정리에 실패해도 배포는 계속한다.
+            docker builder prune -af --filter until=24h || true
 
             # 서버가 정상 기동했는지 확인한다. 3분 안에 health 가 UP 이 아니면 실패로 끝낸다.
             for i in $(seq 1 36); do
