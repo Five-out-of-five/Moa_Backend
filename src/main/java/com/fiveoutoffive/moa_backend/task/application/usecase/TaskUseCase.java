@@ -15,6 +15,7 @@ import com.fiveoutoffive.moa_backend.task.application.result.SprintResponse;
 import com.fiveoutoffive.moa_backend.task.application.result.TaskDetailResponse;
 import com.fiveoutoffive.moa_backend.task.application.result.TaskSummaryResponse;
 import com.fiveoutoffive.moa_backend.task.application.result.WorkloadResponse;
+import com.fiveoutoffive.moa_backend.task.domain.model.SprintStatus;
 import com.fiveoutoffive.moa_backend.task.domain.model.TaskPriority;
 import com.fiveoutoffive.moa_backend.task.domain.model.TaskStatus;
 import java.util.List;
@@ -44,7 +45,8 @@ public interface TaskUseCase {
 
     void removeFile(Long accountId, Long roomId, Long taskId, Long fileId);
 
-    ProgressResponse getProgress(Long accountId, Long roomId);
+    /** sprintId 가 있으면 그 스프린트, 없으면 진행 중 스프린트 전체를 합산한다. */
+    ProgressResponse getProgress(Long accountId, Long roomId, Long sprintId);
 
     WorkloadResponse getWorkload(Long accountId, Long roomId);
 
@@ -52,7 +54,10 @@ public interface TaskUseCase {
 
     SprintResponse getCurrentSprint(Long accountId, Long roomId);
 
-    PageResponse<SprintResponse> getClosedSprints(Long accountId, Long roomId, Pageable pageable);
+    /** status 가 null 이면 전체. */
+    PageResponse<SprintResponse> getSprints(Long accountId, Long roomId, SprintStatus status, Pageable pageable);
+
+    SprintResponse getSprint(Long accountId, Long roomId, Long sprintId);
 
     SprintResponse updateSprint(Long accountId, Long roomId, Long sprintId, SprintUpdateCommand command);
 

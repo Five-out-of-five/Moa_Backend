@@ -33,8 +33,23 @@ public class SprintRepositoryAdapter implements SprintRepository {
     }
 
     @Override
-    public Optional<Sprint> findFirstByRoomIdAndStatus(Long roomId, SprintStatus status) {
-        return springDataRepository.findFirstByRoomIdAndStatus(roomId, status).map(sprintMapper::toDomain);
+    public Optional<Sprint> findLatestByRoomIdAndStatus(Long roomId, SprintStatus status) {
+        return springDataRepository.findFirstByRoomIdAndStatusOrderBySprintNoDesc(roomId, status).map(sprintMapper::toDomain);
+    }
+
+    @Override
+    public List<Sprint> findAllByRoomIdAndStatus(Long roomId, SprintStatus status) {
+        return springDataRepository.findByRoomIdAndStatusOrderBySprintNoAsc(roomId, status).stream().map(sprintMapper::toDomain).toList();
+    }
+
+    @Override
+    public Page<Sprint> findByRoomId(Long roomId, Pageable pageable) {
+        return springDataRepository.findByRoomId(roomId, pageable).map(sprintMapper::toDomain);
+    }
+
+    @Override
+    public void lockSprintNumbering(Long roomId) {
+        springDataRepository.lockByKey("sprint_no:" + roomId);
     }
 
     @Override

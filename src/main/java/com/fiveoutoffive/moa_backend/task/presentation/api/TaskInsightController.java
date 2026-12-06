@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -22,9 +23,9 @@ public class TaskInsightController {
     private final TaskUseCase useCase;
 
     @GetMapping("/progress")
-    @Operation(summary = "진척도")
-    public ApiResponse<ProgressResponse> progress(@LoginAccount Long accountId, @PathVariable Long roomId) {
-        return ApiResponse.success(useCase.getProgress(accountId, roomId));
+    @Operation(summary = "진척도", description = "sprintId 를 주면 그 스프린트, 없으면 진행 중 스프린트 전체를 합산한다. 합산일 때 sprint 는 진행 중 스프린트가 하나뿐일 때만 채운다.")
+    public ApiResponse<ProgressResponse> progress(@LoginAccount Long accountId, @PathVariable Long roomId, @RequestParam(required = false) Long sprintId) {
+        return ApiResponse.success(useCase.getProgress(accountId, roomId, sprintId));
     }
 
     @GetMapping("/workload")

@@ -13,7 +13,10 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** 마감 시점 업무 수를 기록하고 미완료 업무를 백로그로 옮긴다. */
+/**
+ * 마감 시점 업무 수를 기록한다. 스프린트는 업무 묶음이라 마감해도 업무를 옮기지 않는다.
+ * 이어서 할 미완료 업무는 사람이 업무 스프린트 변경(PATCH /tasks/{taskId}/sprint)으로 다른 스프린트나 백로그로 옮긴다.
+ */
 @Component
 @RequiredArgsConstructor
 public class SprintCloser {
@@ -25,7 +28,6 @@ public class SprintCloser {
     public Sprint close(Sprint sprint, Long closedBy) {
         List<Task> tasks = taskRepository.findBySprintIdAndDeletedAtIsNull(sprint.getId());
         int done = (int) tasks.stream().filter(t -> t.getStatus() == TaskStatus.DONE).count();
-        tasks.stream().filter(t -> t.getStatus() != TaskStatus.DONE).forEach(t -> taskRepository.save(t.toBuilder().sprintId(null).build()));
         Sprint saved = sprintRepository.save(sprint.toBuilder().status(SprintStatus.CLOSED).closedAt(KstTime.nowUtc()).closedByAccountId(closedBy).totalTaskCount(tasks.size()).doneTaskCount(done).build());
         realtime.toRoom(saved.getRoomId(), "SPRINT_CLOSED", Map.of("sprintId", saved.getId()), closedBy);
         return saved;
