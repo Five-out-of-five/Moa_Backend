@@ -275,8 +275,8 @@ class AuthAccountApiTest extends Be2ApiTestSupport {
             Joined joined = join("오리진");
 
             // CORS 필터가 컨트롤러보다 먼저 403 으로 막는다(본문은 공통 에러 형식이 아닌 "Invalid CORS request").
-            assertThat(cookiePost("/refresh", joined.refreshToken(), "https://evil.kro.kr").getStatus()).isEqualTo(403);
-            assertThat(cookiePost("/logout", joined.refreshToken(), "https://evil.kro.kr").getStatus()).isEqualTo(403);
+            assertThat(cookiePost("/refresh", joined.refreshToken(), "https://evil.example.com").getStatus()).isEqualTo(403);
+            assertThat(cookiePost("/logout", joined.refreshToken(), "https://evil.example.com").getStatus()).isEqualTo(403);
 
             body(cookiePost("/refresh", joined.refreshToken(), origin())).ok();
         }

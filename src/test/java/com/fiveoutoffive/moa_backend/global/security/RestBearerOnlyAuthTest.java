@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * REST 인증은 Authorization: Bearer 헤더만 받는다. (11/12 회의 결정, API 명세 공통 규칙 '인증')
  *
- * <p>accessToken 쿠키로 인증되면 같은 kro.kr 사이트에서 보낸 폼 요청이 사용자 권한으로 실행될 수 있다(CSRF).
+ * <p>accessToken 쿠키로 인증되면 같은 사이트로 취급되는 다른 주소에서 보낸 폼 요청이 사용자 권한으로 실행될 수 있다(CSRF).
  */
 @DisplayName("REST 인증: Bearer 만")
 class RestBearerOnlyAuthTest extends Be2ApiTestSupport {

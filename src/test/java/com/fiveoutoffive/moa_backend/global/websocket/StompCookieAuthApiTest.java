@@ -79,7 +79,7 @@ class StompCookieAuthApiTest extends Be2ApiTestSupport {
     void 허용되지_않은_Origin_은_쿠키가_맞아도_핸드셰이크에서_막힌다() {
         Member member = newMember("다른사이트");
 
-        assertThatThrownBy(() -> connect(cookieHeaders(member.token(), "https://evil.kro.kr"), new StompHeaders()))
+        assertThatThrownBy(() -> connect(cookieHeaders(member.token(), "https://evil.example.com"), new StompHeaders()))
                 .isInstanceOf(ExecutionException.class);
     }
 
