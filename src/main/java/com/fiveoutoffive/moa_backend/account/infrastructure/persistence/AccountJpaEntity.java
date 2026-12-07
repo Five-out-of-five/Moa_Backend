@@ -75,6 +75,9 @@ public class AccountJpaEntity {
     @Column(name = "privacy_agreed_at", nullable = false)
     private LocalDateTime privacyAgreedAt;
 
+    @Column(name = "age_confirmed", nullable = false)
+    private boolean ageConfirmed;
+
     @Column(name = "purge_at")
     private LocalDateTime purgeAt;
 
@@ -103,6 +106,7 @@ public class AccountJpaEntity {
             LocalDateTime lastLoginAt,
             LocalDateTime termsAgreedAt,
             LocalDateTime privacyAgreedAt,
+            boolean ageConfirmed,
             LocalDateTime purgeAt,
             LocalDateTime deletedAt,
             LocalDateTime createdAt,
@@ -122,6 +126,7 @@ public class AccountJpaEntity {
         this.lastLoginAt = lastLoginAt;
         this.termsAgreedAt = termsAgreedAt;
         this.privacyAgreedAt = privacyAgreedAt;
+        this.ageConfirmed = ageConfirmed;
         this.purgeAt = purgeAt;
         this.deletedAt = deletedAt;
         this.createdAt = createdAt;

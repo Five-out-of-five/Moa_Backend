@@ -59,6 +59,9 @@ public class Account {
     /** 개인정보 처리방침 동의 시각 (필수, 동의 없이는 가입 불가) (NOT NULL) */
     private LocalDateTime privacyAgreedAt;
 
+    /** 가입 시 만 14세 이상임을 확인했는지 (V6 이전 가입자는 false) (NOT NULL) */
+    private boolean ageConfirmed;
+
     /** 개인정보 파기 예정 시각 (탈퇴 + 30일). 이 시각 이후 재가입 가능 */
     private LocalDateTime purgeAt;
 
@@ -86,6 +89,7 @@ public class Account {
             LocalDateTime lastLoginAt,
             LocalDateTime termsAgreedAt,
             LocalDateTime privacyAgreedAt,
+            boolean ageConfirmed,
             LocalDateTime purgeAt,
             LocalDateTime deletedAt,
             LocalDateTime createdAt,
@@ -105,6 +109,7 @@ public class Account {
         this.lastLoginAt = lastLoginAt;
         this.termsAgreedAt = termsAgreedAt;
         this.privacyAgreedAt = privacyAgreedAt;
+        this.ageConfirmed = ageConfirmed;
         this.purgeAt = purgeAt;
         this.deletedAt = deletedAt;
         this.createdAt = createdAt;
@@ -127,11 +132,12 @@ public class Account {
             LocalDateTime lastLoginAt,
             LocalDateTime termsAgreedAt,
             LocalDateTime privacyAgreedAt,
+            boolean ageConfirmed,
             LocalDateTime purgeAt,
             LocalDateTime deletedAt,
             LocalDateTime createdAt,
             LocalDateTime updatedAt
     ) {
-        return new Account(id, provider, providerUid, email, name, role, status, suspendedUntil, toneMode, lastRoomId, reportBlockedUntil, lastLoginAt, termsAgreedAt, privacyAgreedAt, purgeAt, deletedAt, createdAt, updatedAt);
+        return new Account(id, provider, providerUid, email, name, role, status, suspendedUntil, toneMode, lastRoomId, reportBlockedUntil, lastLoginAt, termsAgreedAt, privacyAgreedAt, ageConfirmed, purgeAt, deletedAt, createdAt, updatedAt);
     }
 }

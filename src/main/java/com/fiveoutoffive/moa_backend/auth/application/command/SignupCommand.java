@@ -4,6 +4,7 @@ public record SignupCommand(
         String ticket,
         String name,
         Boolean termsAgreed,
-        Boolean privacyAgreed
+        Boolean privacyAgreed,
+        Boolean ageConfirmed
 ) {
 }
