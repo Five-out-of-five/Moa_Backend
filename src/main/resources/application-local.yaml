@@ -26,3 +26,10 @@ cloud:
 logging:
   level:
     org.hibernate.SQL: debug
+
+# 로컬에서는 API 문서를 연다. (기본값은 application.yaml 에서 꺼 둔다)
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}

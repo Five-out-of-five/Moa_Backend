@@ -89,8 +89,13 @@ logging:
     org.hibernate.SQL: debug
 
 springdoc:
+  # API 문서(/v3/api-docs, /swagger-ui)는 기본으로 끈다. 관리자 API 까지 전부 드러나므로 운영에서는 열지 않는다.
+  # local 프로필(application-local.yaml)에서만 켠다. 개발 서버에서 필요하면 SWAGGER_ENABLED=true 로 켠다.
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
   default-produces-media-type: application/json
   swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
     # @Tag 이름에 붙인 번호 순서대로 정렬한다. (01. Auth → 02. Account → ...)
     tags-sorter: alpha
     operations-sorter: method

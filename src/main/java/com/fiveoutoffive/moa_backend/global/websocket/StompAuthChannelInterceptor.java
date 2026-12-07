@@ -1,5 +1,7 @@
 package com.fiveoutoffive.moa_backend.global.websocket;
 
+import com.fiveoutoffive.moa_backend.global.exception.BusinessException;
+import com.fiveoutoffive.moa_backend.global.port.out.AccountGuardPort;
 import com.fiveoutoffive.moa_backend.global.security.GlobalJwtProvider;
 import io.jsonwebtoken.Claims;
 import java.util.List;
@@ -54,6 +56,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private final GlobalJwtProvider globalJwtProvider;
     private final ObjectProvider<WebSocketUserPort> webSocketUserPortProvider;
     private final ObjectProvider<StompDestinationAuthorizer> destinationAuthorizerProvider;
+    /** REST 와 같은 정지 회원 차단. 정지하면 연결을 끊지만, 그 뒤 다시 CONNECT 하는 것도 여기서 막는다. */
+    private final ObjectProvider<AccountGuardPort> accountGuardPortProvider;
     /** PresenceEventListener → SimpMessagingTemplate → STOMP 설정 → 이 클래스의 순환을 끊기 위해 지연 조회한다. */
     private final ObjectProvider<PresenceEventListener> presenceEventListenerProvider;
 
@@ -111,6 +115,14 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             Long userId = userPort.findUserIdByPrincipal(principal).orElse(null);
             if (userId == null) {
                 throw reject("사용자를 찾을 수 없음 principal=" + principal);
+            }
+            AccountGuardPort accountGuard = accountGuardPortProvider.getIfAvailable();
+            if (accountGuard != null) {
+                try {
+                    accountGuard.onAuthenticatedRequest(userId);
+                } catch (BusinessException e) {
+                    throw reject("정지된 계정 userId=" + userId);
+                }
             }
             attributes.put(WebSocketSessionAttributes.USER_ID, userId);
         }

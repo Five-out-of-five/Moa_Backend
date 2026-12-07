@@ -30,6 +30,7 @@ class StompAuthChannelInterceptorTest {
     private final GlobalJwtProvider jwtProvider = mock(GlobalJwtProvider.class);
     private final WebSocketUserPort userPort = mock(WebSocketUserPort.class);
     private final StompDestinationAuthorizer authorizer = mock(StompDestinationAuthorizer.class);
+    private final com.fiveoutoffive.moa_backend.global.port.out.AccountGuardPort accountGuard = mock(com.fiveoutoffive.moa_backend.global.port.out.AccountGuardPort.class);
     private StompAuthChannelInterceptor interceptor;
 
     @BeforeEach
@@ -37,9 +38,11 @@ class StompAuthChannelInterceptorTest {
         ObjectProvider<WebSocketUserPort> userProvider = mock(ObjectProvider.class);
         ObjectProvider<StompDestinationAuthorizer> authorizerProvider = mock(ObjectProvider.class);
         ObjectProvider<PresenceEventListener> presenceProvider = mock(ObjectProvider.class);
+        ObjectProvider<com.fiveoutoffive.moa_backend.global.port.out.AccountGuardPort> guardProvider = mock(ObjectProvider.class);
         when(userProvider.getIfAvailable()).thenReturn(userPort);
         when(authorizerProvider.getIfAvailable()).thenReturn(authorizer);
-        interceptor = new StompAuthChannelInterceptor(jwtProvider, userProvider, authorizerProvider, presenceProvider);
+        when(guardProvider.getIfAvailable()).thenReturn(accountGuard);
+        interceptor = new StompAuthChannelInterceptor(jwtProvider, userProvider, authorizerProvider, guardProvider, presenceProvider);
     }
 
     @Test
@@ -65,6 +68,22 @@ class StompAuthChannelInterceptorTest {
     void 헤더도_쿠키도_없으면_CONNECT_를_거절한다() {
         assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.CONNECT, null, new HashMap<>(), null), null))
                 .isInstanceOf(MessageDeliveryException.class);
+    }
+
+    @Test
+    void 정지된_계정은_토큰이_유효해도_CONNECT_를_거절한다() {
+        Claims claims = mock(Claims.class);
+        when(claims.getSubject()).thenReturn("7");
+        when(jwtProvider.parseClaims("good")).thenReturn(claims);
+        when(userPort.findUserIdByPrincipal("7")).thenReturn(Optional.of(7L));
+        org.mockito.Mockito.doThrow(new com.fiveoutoffive.moa_backend.global.exception.BusinessException(
+                        com.fiveoutoffive.moa_backend.auth.exception.AuthErrorCode.AUTH_ACCOUNT_SUSPENDED))
+                .when(accountGuard).onAuthenticatedRequest(7L);
+        Map<String, Object> attributes = new HashMap<>();
+
+        assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.CONNECT, "Bearer good", attributes, null), null))
+                .isInstanceOf(MessageDeliveryException.class);
+        assertThat(attributes).doesNotContainKey(WebSocketSessionAttributes.USER_ID);
     }
 
     @Test

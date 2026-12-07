@@ -93,6 +93,8 @@ AI 서버 이미지는 `Moa_Python/Dockerfile` 을 그대로 쓴다.
 | `/v3/api-docs*` | api | CachingDisabled | AllViewerExceptHostHeader |
 | 기본값 (`*`) | front | CachingDisabled | AllViewerExceptHostHeader |
 
+> `/swagger-ui*`·`/v3/api-docs*` 를 백엔드로 보내도 운영에서는 404 다. API 문서는 `SWAGGER_ENABLED` 가 `true` 일 때만 열리고 기본값은 꺼짐이다(local 프로필만 켜짐). 운영 `.backend.env` 에는 넣지 않는다.
+
 공통: 뷰어 프로토콜 **Redirect HTTP to HTTPS**, 허용 메서드 **GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE**.
 
 - **캐시를 끄고 쿠키·쿼리·헤더를 모두 넘겨야 한다.** 로그인(JSESSIONID·state), refresh 쿠키, 페이지네이션 쿼리가 원본에 그대로 가야 동작한다.

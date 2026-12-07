@@ -182,7 +182,9 @@ public class VoteService implements VoteUseCase {
         // 요구사항 40: 수정하는 도중 누가 참여하면 수정이 반영되지 않아야 하므로 참여도 version 을 올린다.
         voteRepository.incrementVersion(voteId);
         Set<Long> voters = ballotRepository.findByVoteId(voteId).stream().map(VoteBallot::getAccountId).collect(Collectors.toSet());
-        realtime.toRoom(roomId, "VOTE_PARTICIPATION_CHANGED", Map.of("voteId", voteId, "participantCount", voters.size()), accountId);
+        // 익명 투표는 이벤트의 actorAccountId 만으로도 누가 방금 투표했는지 알 수 있으므로 비운다.
+        Long actor = Boolean.TRUE.equals(vote.getIsAnonymous()) ? null : accountId;
+        realtime.toRoom(roomId, "VOTE_PARTICIPATION_CHANGED", Map.of("voteId", voteId, "participantCount", voters.size()), actor);
         Vote current = find(roomId, voteId);
         if (voters.containsAll(access.activeMemberIds(roomId))) {
             current = closer.close(current, VoteCloseReason.ALL_VOTED, null);

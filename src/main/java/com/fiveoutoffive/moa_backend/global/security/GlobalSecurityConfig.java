@@ -67,14 +67,10 @@ public class GlobalSecurityConfig {
                                 "/error"
                         ).permitAll()
 
-                        // 2. 데모 도메인. 토큰 없이 바로 호출해볼 수 있게 열어두었다.
-                        //    실제 프로젝트를 시작할 때 example 도메인과 함께 이 줄을 삭제한다.
-                        .requestMatchers("/api/v1/examples/**").permitAll()
-
-                        // 3. 관리자 전용
+                        // 2. 관리자 전용
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 
-                        // 4. 나머지는 인증 필수(fail-closed).
+                        // 3. 나머지는 인증 필수(fail-closed).
                         //    permitAll()을 기본값으로 두면 @PreAuthorize를 빠뜨린 새 API가 전체 공개되므로,
                         //    "깜빡하면 닫히는" 쪽이 안전하다. 세부 권한은 각 컨트롤러의 @PreAuthorize에서 처리한다.
                         .anyRequest().authenticated()
