@@ -192,6 +192,11 @@ class StompCookieAuthApiTest extends Be2ApiTestSupport {
 
         Map<?, ?> event = (Map<?, ?>) kicked.get(5, TimeUnit.SECONDS);
         assertThat(event.get("type")).isEqualTo("KICKED");
+        // 구독이 끊기기 전에 보낸 MEMBER_LEFT 는 본인에게도 도착한다.
+        Map<?, ?> left = (Map<?, ?>) channelMessages.poll(5, TimeUnit.SECONDS);
+        assertThat(left).isNotNull();
+        assertThat(left.get("type")).isEqualTo("MEMBER_LEFT");
+        assertThat(left.get("payload")).isEqualTo(Map.of("accountId", member.id().intValue(), "reason", "KICKED"));
         TimeUnit.MILLISECONDS.sleep(300);
         post(owner, channels + "/" + channelId + "/messages", "{\"content\":\"내보낸 뒤\",\"clientMessageId\":\"" + java.util.UUID.randomUUID() + "\"}").ok();
         assertThat(channelMessages.poll(2, TimeUnit.SECONDS)).isNull();
