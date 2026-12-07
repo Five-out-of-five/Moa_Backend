@@ -31,6 +31,7 @@ public interface AccountMapper {
                 jpaEntity.getLastLoginAt(),
                 jpaEntity.getTermsAgreedAt(),
                 jpaEntity.getPrivacyAgreedAt(),
+                jpaEntity.isAgeConfirmed(),
                 jpaEntity.getPurgeAt(),
                 jpaEntity.getDeletedAt(),
                 jpaEntity.getCreatedAt(),

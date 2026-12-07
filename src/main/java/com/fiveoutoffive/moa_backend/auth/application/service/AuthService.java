@@ -91,6 +91,9 @@ public class AuthService implements AuthUseCase {
         if (!Boolean.TRUE.equals(command.termsAgreed()) || !Boolean.TRUE.equals(command.privacyAgreed())) {
             throw new BusinessException(AuthErrorCode.AUTH_TERMS_NOT_AGREED);
         }
+        if (!Boolean.TRUE.equals(command.ageConfirmed())) {
+            throw new BusinessException(AuthErrorCode.AUTH_AGE_NOT_CONFIRMED);
+        }
         if (accountRepository.existsByEmail(parts[2])) {
             throw new BusinessException(AuthErrorCode.AUTH_EMAIL_ALREADY_REGISTERED);
         }
@@ -105,6 +108,7 @@ public class AuthService implements AuthUseCase {
                 .toneMode(ToneMode.POLISH)
                 .termsAgreedAt(now)
                 .privacyAgreedAt(now)
+                .ageConfirmed(true)
                 .lastLoginAt(now)
                 .build());
         redisTemplate.delete(RedisKeys.SIGNUP_TICKET_PREFIX + command.ticket());

@@ -68,9 +68,15 @@ class AuthAccountApiTest extends Be2ApiTestSupport {
     }
 
     private MockHttpServletResponse signup(String ticket, String name, boolean terms, boolean privacy) throws Exception {
+        return signup(ticket, name, terms, privacy, true);
+    }
+
+    /** ageConfirmed 가 null 이면 필드를 아예 보내지 않는다. */
+    private MockHttpServletResponse signup(String ticket, String name, boolean terms, boolean privacy, Boolean age) throws Exception {
+        String ageField = age == null ? "" : ",\"ageConfirmed\":" + age;
         return perform(MockMvcRequestBuilders.post("/api/v1/auth/signup").contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"ticket":"%s","name":"%s","termsAgreed":%s,"privacyAgreed":%s}""".formatted(ticket, name, terms, privacy)
+                        {"ticket":"%s","name":"%s","termsAgreed":%s,"privacyAgreed":%s%s}""".formatted(ticket, name, terms, privacy, ageField)
                         .getBytes(StandardCharsets.UTF_8)));
     }
 
@@ -200,6 +206,21 @@ class AuthAccountApiTest extends Be2ApiTestSupport {
 
             body(signup(ticket, "이름", true, false)).fails(400, "AUTH_TERMS_NOT_AGREED");
             body(signup(ticket, "이름!", true, true)).fails(400, "COMMON_INVALID_INPUT");
+        }
+
+        @Test
+        @DisplayName("만 14세 확인이 false 면 AUTH_AGE_NOT_CONFIRMED, 빠지면 COMMON_INVALID_INPUT, true 면 계정에 저장")
+        void signupAgeConfirmed() throws Exception {
+            String uid = uid();
+            String ticket = ticketOf(authUseCase.handleOAuthLogin(SocialProvider.GOOGLE, uid, email(), "나이확인"));
+
+            body(signup(ticket, "나이확인", true, true, false)).fails(400, "AUTH_AGE_NOT_CONFIRMED");
+            body(signup(ticket, "나이확인", true, true, null)).fails(400, "COMMON_INVALID_INPUT");
+            body(signup(ticket, "나이확인", true, true, true)).ok();
+
+            Boolean saved = jdbc.queryForObject(
+                    "SELECT age_confirmed FROM account WHERE provider_uid = ?", Boolean.class, uid);
+            assertThat(saved).isTrue();
         }
 
         @Test
