@@ -8,6 +8,7 @@ import com.fiveoutoffive.moa_backend.chat.application.command.DirectChannelComma
 import com.fiveoutoffive.moa_backend.chat.application.command.MessageSendCommand;
 import com.fiveoutoffive.moa_backend.chat.application.command.MessageUpdateCommand;
 import com.fiveoutoffive.moa_backend.chat.application.command.ReadCommand;
+import com.fiveoutoffive.moa_backend.chat.application.result.ChannelMemberLeftEvent;
 import com.fiveoutoffive.moa_backend.chat.application.result.ChannelMemberResponse;
 import com.fiveoutoffive.moa_backend.chat.application.result.ChannelResponse;
 import com.fiveoutoffive.moa_backend.chat.application.result.MessageResponse;
@@ -162,7 +163,9 @@ public class ChatService implements ChatUseCase {
         memberRepository.findByChannelIdAndAccountId(channelId, accountId).filter(m -> m.getStatus() == ChannelMemberStatus.JOINED).ifPresent(m -> {
             throw new BusinessException(ChatErrorCode.CHANNEL_MEMBER_ALREADY_JOINED);
         });
-        return toResponse(channel, join(channelId, accountId), accountId);
+        ChatChannelMember me = join(channelId, accountId);
+        publishMemberAdded(roomId, me);
+        return toResponse(channel, me, accountId);
     }
 
     @Override
@@ -172,6 +175,7 @@ public class ChatService implements ChatUseCase {
         requireMutable(channel);
         ChatChannelMember me = joined(channelId, accountId);
         memberRepository.save(me.toBuilder().status(ChannelMemberStatus.LEFT).leftAt(KstTime.nowUtc()).build());
+        publishMemberLeft(channelId, accountId, ChannelMemberStatus.LEFT);
         // 요구사항 51: 나가면 이후 메시지를 받지 않는다.
         realtime.unsubscribe(accountId, "/topic/channels/" + channelId);
     }
@@ -182,7 +186,9 @@ public class ChatService implements ChatUseCase {
         ChatChannel channel = find(roomId, channelId);
         ChatChannelMember me = memberRepository.findByChannelIdAndAccountId(channelId, accountId).filter(m -> m.getStatus() == ChannelMemberStatus.INVITED)
                 .orElseThrow(() -> new BusinessException(ChatErrorCode.CHANNEL_INVITATION_NOT_FOUND));
-        return toResponse(channel, memberRepository.save(me.toBuilder().status(ChannelMemberStatus.JOINED).joinedAt(KstTime.nowUtc()).build()), accountId);
+        ChatChannelMember joined = memberRepository.save(me.toBuilder().status(ChannelMemberStatus.JOINED).joinedAt(KstTime.nowUtc()).build());
+        publishMemberAdded(roomId, joined);
+        return toResponse(channel, joined, accountId);
     }
 
     @Transactional(readOnly = true)
@@ -215,6 +221,7 @@ public class ChatService implements ChatUseCase {
                 .filter(m -> m.getStatus() == ChannelMemberStatus.JOINED || m.getStatus() == ChannelMemberStatus.INVITED)
                 .orElseThrow(() -> new BusinessException(RoomErrorCode.MEMBER_NOT_FOUND));
         memberRepository.save(target.toBuilder().status(ChannelMemberStatus.KICKED).leftAt(KstTime.nowUtc()).build());
+        publishMemberLeft(channelId, targetId, ChannelMemberStatus.KICKED);
         realtime.toUser(targetId, "channels", new MyChannelEvent("KICKED", channelId, roomId, null));
         // 이 채널 구독만 커밋 후 해제한다. 연결 전체를 끊으면 KICKED 이벤트와 다른 방 실시간까지 끊긴다.
         realtime.unsubscribe(targetId, "/topic/channels/" + channelId);
@@ -348,7 +355,7 @@ public class ChatService implements ChatUseCase {
     @EventListener
     @Override
     public void onMemberJoined(RoomMemberJoinedEvent event) {
-        channelRepository.findFirstByRoomIdAndIsDefaultTrue(event.roomId()).ifPresent(channel -> join(channel.getId(), event.accountId()));
+        channelRepository.findFirstByRoomIdAndIsDefaultTrue(event.roomId()).ifPresent(channel -> publishMemberAdded(event.roomId(), join(channel.getId(), event.accountId())));
     }
 
     @EventListener
@@ -356,7 +363,13 @@ public class ChatService implements ChatUseCase {
     public void onMemberLeft(RoomMemberLeftEvent event) {
         ChannelMemberStatus status = event.status() == RoomMemberStatus.KICKED ? ChannelMemberStatus.KICKED : ChannelMemberStatus.LEFT;
         List<Long> channelIds = channelRepository.findByRoomIdAndDeletedAtIsNull(event.roomId()).stream().filter(c -> c.getChannelType() != ChannelType.DIRECT).map(ChatChannel::getId).toList();
-        memberRepository.findByAccountIdAndChannelIdIn(event.accountId(), channelIds).forEach(m -> memberRepository.save(m.toBuilder().status(status).leftAt(KstTime.nowUtc()).build()));
+        memberRepository.findByAccountIdAndChannelIdIn(event.accountId(), channelIds).forEach(m -> {
+            boolean wasMember = m.getStatus() == ChannelMemberStatus.JOINED || m.getStatus() == ChannelMemberStatus.INVITED;
+            memberRepository.save(m.toBuilder().status(status).leftAt(KstTime.nowUtc()).build());
+            if (wasMember) {
+                publishMemberLeft(m.getChannelId(), event.accountId(), status);
+            }
+        });
     }
 
     private void invite(ChatChannel channel, Long actorId, List<Long> accountIds) {
@@ -368,8 +381,9 @@ public class ChatService implements ChatUseCase {
             if (existing.filter(m -> m.getStatus() == ChannelMemberStatus.JOINED || m.getStatus() == ChannelMemberStatus.INVITED).isPresent()) {
                 throw new BusinessException(ChatErrorCode.CHANNEL_MEMBER_ALREADY_JOINED);
             }
-            memberRepository.save(existing.map(m -> m.toBuilder().status(ChannelMemberStatus.INVITED).leftAt(null).build())
+            ChatChannelMember invited = memberRepository.save(existing.map(m -> m.toBuilder().status(ChannelMemberStatus.INVITED).leftAt(null).build())
                     .orElseGet(() -> ChatChannelMember.builder().channelId(channel.getId()).accountId(id).status(ChannelMemberStatus.INVITED).build()));
+            publishMemberAdded(channel.getRoomId(), invited);
             notificationSender.send(channel.getRoomId(), actorId, NotificationType.CHANNEL_INVITED, List.of(id), "채널에 초대되었습니다", channel.getName(), "CHANNEL", channel.getId());
             realtime.toUser(id, "channels", new MyChannelEvent("INVITED", channel.getId(), channel.getRoomId(), null));
         }
@@ -403,8 +417,22 @@ public class ChatService implements ChatUseCase {
         return new ChannelResponse(c.getId(), c.getRoomId(), c.getChannelType(), c.getName(), c.getIsDefault(), c.getCreatorAccountId(), participating ? me.getStatus().name() : "NONE", unread, peer);
     }
 
+    /** 채널 토픽에 참여자 추가를 알린다. 초대(INVITED)는 MEMBER_INVITED, 참여(JOINED)는 MEMBER_JOINED. 구독자 목록 API 와 같은 모양으로 보낸다. */
+    private void publishMemberAdded(Long roomId, ChatChannelMember member) {
+        String type = member.getStatus() == ChannelMemberStatus.INVITED ? "MEMBER_INVITED" : "MEMBER_JOINED";
+        realtime.toChannel(member.getChannelId(), type, memberResponses(roomId, List.of(member)).getFirst());
+    }
+
+    /** 채널 토픽에 참여자가 빠졌음을 알린다. 구독 해제보다 먼저 등록해야 나간 본인 화면에도 도착한다. */
+    private void publishMemberLeft(Long channelId, Long accountId, ChannelMemberStatus reason) {
+        realtime.toChannel(channelId, "MEMBER_LEFT", new ChannelMemberLeftEvent(accountId, reason));
+    }
+
     private List<ChannelMemberResponse> memberResponses(Long roomId, Long channelId) {
-        List<ChatChannelMember> members = memberRepository.findByChannelIdAndStatusIn(channelId, List.of(ChannelMemberStatus.INVITED, ChannelMemberStatus.JOINED));
+        return memberResponses(roomId, memberRepository.findByChannelIdAndStatusIn(channelId, List.of(ChannelMemberStatus.INVITED, ChannelMemberStatus.JOINED)));
+    }
+
+    private List<ChannelMemberResponse> memberResponses(Long roomId, List<ChatChannelMember> members) {
         List<Long> ids = members.stream().map(ChatChannelMember::getAccountId).toList();
         Map<Long, MemberRef> refs = access.memberRefs(roomId, ids);
         Set<Long> online = presenceReader.onlineOf(ids);
