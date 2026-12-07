@@ -161,8 +161,11 @@ public class TaskService implements TaskUseCase {
         access.requireMember(roomId, accountId);
         Task task = find(roomId, taskId);
         requireEditor(roomId, task, accountId);
-        requireFutureDue(command.dueDate());
         boolean dueChanged = command.dueDate() != null && !command.dueDate().equals(task.getDueDate());
+        // 마감일이 이미 지난 업무도 제목·설명을 고칠 수 있어야 한다. 화면이 기존 마감일을 그대로 다시 보내므로 바뀔 때만 검사한다.
+        if (dueChanged) {
+            requireFutureDue(command.dueDate());
+        }
         Task saved = saveExisting(task.toBuilder()
                 .title(command.title() != null ? command.title() : task.getTitle())
                 .description(command.description() != null ? command.description() : task.getDescription())
@@ -246,10 +249,16 @@ public class TaskService implements TaskUseCase {
         if (accountId.equals(task.getRegistrantAccountId())) {
             throw new BusinessException(TaskErrorCode.TASK_CANNOT_REJECT_OWN);
         }
-        Task saved = saveExisting(task.toBuilder().assigneeAccountId(task.getRegistrantAccountId()).build());
-        history(taskId, TaskHistoryType.REJECTED, null, null, accountId, task.getRegistrantAccountId(), accountId);
-        eventRecorder.record(roomId, BoardEventType.TASK_REJECTED, accountId, task.getRegistrantAccountId(), BoardEventTargetType.TASK, taskId, task.getTitle());
-        notificationSender.send(roomId, accountId, NotificationType.TASK_REJECTED, List.of(task.getRegistrantAccountId()), "담당 업무가 반려되었습니다", task.getTitle(), "TASK", taskId);
+        // 등록자가 방을 나갔으면 되돌릴 사람이 없다. 방 나가기 규칙처럼 미담당으로 두고 방장이 다시 배정한다.
+        Long registrant = task.getRegistrantAccountId();
+        Long returnTo = registrant != null && access.isActiveMember(roomId, registrant) ? registrant : null;
+        Long recipient = returnTo != null ? returnTo : access.ownerId(roomId).orElse(null);
+        Task saved = saveExisting(task.toBuilder().assigneeAccountId(returnTo).build());
+        history(taskId, TaskHistoryType.REJECTED, null, null, accountId, returnTo, accountId);
+        eventRecorder.record(roomId, BoardEventType.TASK_REJECTED, accountId, recipient, BoardEventTargetType.TASK, taskId, task.getTitle());
+        if (recipient != null) {
+            notificationSender.send(roomId, accountId, NotificationType.TASK_REJECTED, List.of(recipient), "담당 업무가 반려되었습니다", task.getTitle(), "TASK", taskId);
+        }
         return broadcast(roomId, accountId, saved, "TASK_UPDATED");
     }
 
