@@ -46,6 +46,7 @@ import com.fiveoutoffive.moa_backend.room.domain.model.RoomMemberStatus;
 import com.fiveoutoffive.moa_backend.room.exception.RoomErrorCode;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -176,6 +177,7 @@ public class ChatService implements ChatUseCase {
         ChatChannelMember me = joined(channelId, accountId);
         memberRepository.save(me.toBuilder().status(ChannelMemberStatus.LEFT).leftAt(KstTime.nowUtc()).build());
         publishMemberLeft(channelId, accountId, ChannelMemberStatus.LEFT);
+        handOverIfCreator(channel, accountId);
         // 요구사항 51: 나가면 이후 메시지를 받지 않는다.
         realtime.unsubscribe(accountId, "/topic/channels/" + channelId);
     }
@@ -362,14 +364,36 @@ public class ChatService implements ChatUseCase {
     @Override
     public void onMemberLeft(RoomMemberLeftEvent event) {
         ChannelMemberStatus status = event.status() == RoomMemberStatus.KICKED ? ChannelMemberStatus.KICKED : ChannelMemberStatus.LEFT;
-        List<Long> channelIds = channelRepository.findByRoomIdAndDeletedAtIsNull(event.roomId()).stream().filter(c -> c.getChannelType() != ChannelType.DIRECT).map(ChatChannel::getId).toList();
-        memberRepository.findByAccountIdAndChannelIdIn(event.accountId(), channelIds).forEach(m -> {
+        Map<Long, ChatChannel> channels = channelRepository.findByRoomIdAndDeletedAtIsNull(event.roomId()).stream()
+                .filter(c -> c.getChannelType() != ChannelType.DIRECT).collect(Collectors.toMap(ChatChannel::getId, Function.identity()));
+        memberRepository.findByAccountIdAndChannelIdIn(event.accountId(), List.copyOf(channels.keySet())).forEach(m -> {
             boolean wasMember = m.getStatus() == ChannelMemberStatus.JOINED || m.getStatus() == ChannelMemberStatus.INVITED;
             memberRepository.save(m.toBuilder().status(status).leftAt(KstTime.nowUtc()).build());
             if (wasMember) {
                 publishMemberLeft(m.getChannelId(), event.accountId(), status);
             }
+            handOverIfCreator(channels.get(m.getChannelId()), event.accountId());
         });
+    }
+
+    /**
+     * 채널 생성자가 빠지면 남은 참여자(JOINED) 중 가장 먼저 들어온 사람에게 생성자 권한을 넘긴다.
+     * 비공개 채널은 방장도 참여하지 않으면 볼 수 없어서, 넘기지 않으면 아무도 관리할 수 없게 된다.
+     * 기본 채널·1:1 은 관리 대상이 아니라 넘기지 않는다. 남은 참여자가 없으면 그대로 둔다.
+     */
+    private void handOverIfCreator(ChatChannel channel, Long leaverId) {
+        if (channel == null || Boolean.TRUE.equals(channel.getIsDefault()) || channel.getChannelType() == ChannelType.DIRECT
+                || !leaverId.equals(channel.getCreatorAccountId())) {
+            return;
+        }
+        memberRepository.findByChannelIdAndStatusIn(channel.getId(), List.of(ChannelMemberStatus.JOINED)).stream()
+                .filter(m -> !m.getAccountId().equals(leaverId))
+                .min(Comparator.comparing(ChatChannelMember::getJoinedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(ChatChannelMember::getId))
+                .ifPresent(successor -> {
+                    ChatChannel saved = channelRepository.save(channel.toBuilder().creatorAccountId(successor.getAccountId()).build());
+                    realtime.toChannel(channel.getId(), "CHANNEL_UPDATED", toResponse(saved, successor, successor.getAccountId()));
+                });
     }
 
     private void invite(ChatChannel channel, Long actorId, List<Long> accountIds) {
