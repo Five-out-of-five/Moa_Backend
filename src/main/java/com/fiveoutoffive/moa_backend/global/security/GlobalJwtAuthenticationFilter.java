@@ -27,8 +27,8 @@ import java.util.Set;
  * 요청마다 JWT를 검증해 SecurityContext에 인증 정보를 채운다.
  *
  * <p>토큰은 {@code Authorization: Bearer} 헤더에서만 읽는다. (API 명세 공통 규칙 '인증')
- * accessToken 쿠키로는 인증하지 않는다. 운영 도메인 moarang.kro.kr 의 kro.kr 은 공개 접미사 목록(PSL)에 없어
- * 브라우저가 다른 *.kro.kr 사이트도 같은 사이트로 보므로, SameSite 쿠키로는 CSRF 를 막을 수 없다.
+ * accessToken 쿠키로는 인증하지 않는다. CSRF 방어를 SameSite 쿠키에 기대지 않기 위해서다. 처음 운영 도메인이 공개 접미사
+ * 목록(PSL)에 없는 무료 도메인의 하위 주소여서 SameSite 로는 CSRF 를 막을 수 없었다. 도메인을 옮긴 지금도 이 규칙을 유지한다.
  * 프론트 BFF(Next 서버)는 Spring 을 부를 때 항상 Bearer 헤더를 붙인다.
  * 쿠키 인증은 WebSocket(/ws) 핸드셰이크에서만 쓰며, 그쪽은 Origin 허용 목록 검사로 막는다. (11/12 회의 결정)
  */

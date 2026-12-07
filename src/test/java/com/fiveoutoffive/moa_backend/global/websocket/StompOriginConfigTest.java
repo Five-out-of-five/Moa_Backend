@@ -12,14 +12,14 @@ class StompOriginConfigTest {
 
     @Test
     void 정확한_오리진_목록은_그대로_쓴다() {
-        assertThat(parse("https://moarang.kro.kr, http://localhost:3000"))
-                .containsExactly("https://moarang.kro.kr", "http://localhost:3000");
+        assertThat(parse("https://moayo.site, http://localhost:3000"))
+                .containsExactly("https://moayo.site", "http://localhost:3000");
     }
 
     @Test
     void 와일드카드_오리진은_거절한다() {
         assertThatThrownBy(() -> parse("*")).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> parse("https://*.kro.kr")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> parse("https://*.moayo.site")).isInstanceOf(IllegalStateException.class);
     }
 
     @Test

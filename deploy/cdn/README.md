@@ -4,7 +4,7 @@ EC2 한 대에 Docker 로 프론트(3000)·백엔드(8080)·Redis·AI 서버를 
 HTTPS 와 경로 나누기는 CloudFront 가 맡는다. DB 는 RDS, 파일은 S3 를 쓴다.
 
 ```
-브라우저 ── https://moarang.kro.kr ──▶ CloudFront (HTTPS, ACM 인증서)
+브라우저 ── https://moayo.site ──▶ CloudFront (HTTPS, ACM 인증서)
                                           │
    /api/v1/*  /oauth2/*  /login/oauth2/*   │──▶ EC2:8080  app   (Spring)
    /ws*  /swagger-ui*  /v3/api-docs*       │
@@ -71,8 +71,8 @@ AI 서버 이미지는 `Moa_Python/Dockerfile` 을 그대로 쓴다.
 ## 2. CloudFront (Nginx 대신)
 
 ### 인증서
-- **ACM 은 반드시 미국 동부(버지니아 북부, us-east-1)** 에서 `moarang.kro.kr` 인증서를 발급한다. (CloudFront 는 이 리전 인증서만 쓴다)
-- DNS 검증용 CNAME 을 내도메인.한국 관리 화면에 추가한다.
+- **ACM 은 반드시 미국 동부(버지니아 북부, us-east-1)** 에서 `moayo.site` 인증서를 발급한다. (CloudFront 는 이 리전 인증서만 쓴다)
+- DNS 검증용 CNAME 을 도메인 DNS 관리 화면에 추가한다.
 
 ### 원본 2개 (둘 다 EC2 퍼블릭 DNS, 프로토콜 HTTP only)
 | 원본 이름 | 도메인 | HTTP 포트 |
@@ -104,9 +104,9 @@ AI 서버 이미지는 `Moa_Python/Dockerfile` 을 그대로 쓴다.
 - 나중에 정적 파일만 캐시하고 싶으면 `/_next/static/*` → front, CachingOptimized 동작을 기본값 위에 추가한다.
 
 ### 도메인
-- 배포 설정의 대체 도메인에 `moarang.kro.kr`, 인증서는 위 ACM 인증서.
-- 내도메인.한국에서 `moarang.kro.kr` 을 CloudFront 도메인(`dxxxx.cloudfront.net`)으로 **CNAME** 연결한다.
-  (kro.kr 이 루트 도메인 CNAME 을 지원하지 않으면 `www.moarang.kro.kr` 같은 하위 이름을 쓰고, 아래 env 의 주소도 그 이름으로 맞춘다)
+- 배포 설정의 대체 도메인에 `moayo.site`, 인증서는 위 ACM 인증서.
+- 도메인 DNS 에서 `moayo.site` 를 CloudFront 도메인(`dxxxx.cloudfront.net`)으로 연결한다.
+  루트 도메인은 CNAME 을 걸 수 없으므로 Route 53 별칭(A·AAAA) 레코드나 DNS 업체의 ALIAS(CNAME 평탄화) 기능을 쓴다.
 
 ---
 
@@ -147,7 +147,7 @@ cd ~/moa/Moa_Backend && chmod 600 .backend.env .front.env .python.env
 - `.backend.env` 에 `SPRING_DATA_REDIS_PASSWORD` 가 꼭 있어야 한다. Spring 과 redis 컨테이너가 같은 값을 읽는다(없으면 redis 가 뜨지 않는다).
 - `.backend.env` 의 `AI_INTERNAL_API_KEY` 와 `.python.env` 의 `INTERNAL_API_KEY` 는 같은 값이어야 한다.
 - 프론트·AI 저장소를 다른 위치에 받았으면 실행 전에 `export FRONT_DIR=... AI_DIR=...` 로 지정한다(기본값은 저장소 루트 기준 `../Moa_Front`, `../Moa_Python`).
-- 소셜 콘솔(구글·카카오·네이버)에 `https://moarang.kro.kr/login/oauth2/code/{google|kakao|naver}` 를 등록한다.
+- 소셜 콘솔(구글·카카오·네이버)에 `https://moayo.site/login/oauth2/code/{google|kakao|naver}` 를 등록한다.
 
 ### 실행
 ```bash
@@ -169,7 +169,7 @@ curl -sI http://127.0.0.1:3000 | head -1
 ```
 CloudFront 연결 후:
 ```bash
-curl -s https://moarang.kro.kr/actuator/health
+curl -s https://moayo.site/actuator/health
 ```
 `/actuator/*` 는 CloudFront 동작에 없으므로 위 주소는 프론트로 간다. 외부 헬스 체크가 필요하면 `/actuator/health` 동작을 api 원본으로 추가한다.
 
